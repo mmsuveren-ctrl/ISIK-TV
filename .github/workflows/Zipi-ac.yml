@@ -1,0 +1,45 @@
+name: Zipi Ac ve Temizle
+
+on:
+  push:
+    paths:
+      - 'ISIK-TV.zip'
+      - '*.zip'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  unzip-and-clean:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Depoyu Klonla
+        uses: actions/checkout@v4
+
+      - name: ZIP Dosyasını Aç ve Gereksizleri Sil
+        run: |
+          if [ -f "ISIK-TV.zip" ]; then
+            unzip -o ISIK-TV.zip -d .
+            rm -f ISIK-TV.zip
+            rm -rf __MACOSX .DS_Store Thumbs.db
+            find . -name ".DS_Store" -type f -delete
+            find . -name "Thumbs.db" -type f -delete
+            find . -name "__MACOSX" -type d -exec rm -rf {} +
+          else
+            echo "ISIK-TV.zip bulunamadı, işlem atlanıyor."
+            exit 0
+          fi
+
+      - name: Değişiklikleri GitHub'a Kaydet
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if ! git diff --staged --quiet; then
+            git commit -m "ISIK-TV.zip açıldı ve gereksiz dosyalar temizlendi"
+            git push
+          else
+            echo "Commit edilecek değişiklik yok."
+          fi
