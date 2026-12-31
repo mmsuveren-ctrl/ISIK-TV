@@ -41,6 +41,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.Dispatchers
@@ -68,18 +70,48 @@ class MainActivity : ComponentActivity() {
 }
 
 fun getDefaultChannels(): List<TvChannel> = listOf(
+    // Ulusal Kanallar
     TvChannel("TRT 1", "https://tv-trt1.medya.trt.com.tr/master.m3u8", "Ulusal"),
-    TvChannel("TRT Haber", "https://tv-trthaber.medya.trt.com.tr/master.m3u8", "Haber"),
-    TvChannel("TRT Spor", "https://tv-trtspor1.medya.trt.com.tr/master.m3u8", "Spor"),
-    TvChannel("TRT Spor Yıldız", "https://tv-trtspor2.medya.trt.com.tr/master.m3u8", "Spor"),
-    TvChannel("TRT Belgesel", "https://tv-trtbelgesel.medya.trt.com.tr/master.m3u8", "Belgesel"),
-    TvChannel("TRT Çocuk", "https://tv-trtcocuk.medya.trt.com.tr/master.m3u8", "Çocuk"),
-    TvChannel("TRT Müzik", "https://tv-trtmuzik.medya.trt.com.tr/master.m3u8", "Müzik"),
+    TvChannel("ATV", "https://trkvz-live.ercdn.net/atvhd/atvhd.m3u8", "Ulusal"),
+    TvChannel("Show TV", "https://ciner-live.ercdn.net/showtv/showtv.m3u8", "Ulusal"),
+    TvChannel("Star TV", "https://dogus-live.daioncdn.net/startv/startv.m3u8", "Ulusal"),
+    TvChannel("Kanal D", "https://demiroren-live.daioncdn.net/kanald/kanald.m3u8", "Ulusal"),
+    TvChannel("NOW TV", "https://uyum-live.ercdn.net/foxtv/foxtv.m3u8", "Ulusal"),
+    TvChannel("TV8", "https://tv8-live.daioncdn.net/tv8/tv8.m3u8", "Ulusal"),
+    TvChannel("TV8.5", "https://tv8-live.daioncdn.net/tv8bucuk/tv8bucuk.m3u8", "Ulusal"),
+    TvChannel("Kanal 7", "https://kanal7-live.daioncdn.net/kanal7/kanal7.m3u8", "Ulusal"),
+    TvChannel("Beyaz TV", "https://beyaztv-live.daioncdn.net/beyaztv/beyaztv.m3u8", "Ulusal"),
+    TvChannel("360 TV", "https://turkmedya-live.ercdn.net/tv360/tv360.m3u8", "Ulusal"),
+    TvChannel("Teve2", "https://demiroren-live.daioncdn.net/teve2/teve2.m3u8", "Ulusal"),
+    TvChannel("TLC", "https://dogus-live.daioncdn.net/tlc/tlc.m3u8", "Ulusal"),
+    TvChannel("DMAX", "https://dogus-live.daioncdn.net/dmax/dmax.m3u8", "Ulusal"),
+    TvChannel("A2", "https://trkvz-live.ercdn.net/a2tv/a2tv.m3u8", "Ulusal"),
     TvChannel("TRT Türk", "https://tv-trtturk.medya.trt.com.tr/master.m3u8", "Ulusal"),
     TvChannel("TRT Avaz", "https://tv-trtavaz.medya.trt.com.tr/master.m3u8", "Ulusal"),
     TvChannel("TRT Kurdi", "https://tv-trtkurdi.medya.trt.com.tr/master.m3u8", "Ulusal"),
+
+    // Haber Kanalları
+    TvChannel("TRT Haber", "https://tv-trthaber.medya.trt.com.tr/master.m3u8", "Haber"),
+    TvChannel("Habertürk", "https://ciner-live.ercdn.net/haberturktv/haberturktv.m3u8", "Haber"),
+    TvChannel("NTV", "https://dogus-live.daioncdn.net/ntv/ntv.m3u8", "Haber"),
+    TvChannel("CNN Türk", "https://demiroren-live.daioncdn.net/cnnturk/cnnturk.m3u8", "Haber"),
+    TvChannel("A Haber", "https://trkvz-live.ercdn.net/ahaberhd/ahaberhd.m3u8", "Haber"),
+    TvChannel("Sözcü TV", "https://szctv-live.ercdn.net/szctv/szctv.m3u8", "Haber"),
+    TvChannel("Halk TV", "https://halktv-live.daioncdn.net/halktv/halktv.m3u8", "Haber"),
+    TvChannel("TV100", "https://tv100-live.daioncdn.net/tv100/tv100.m3u8", "Haber"),
+    TvChannel("24 TV", "https://turkmedya-live.ercdn.net/tv24/tv24.m3u8", "Haber"),
+    TvChannel("Bloomberg HT", "https://ciner-live.ercdn.net/bloomberght/bloomberght.m3u8", "Haber"),
     TvChannel("TRT World", "https://tv-trtworld.medya.trt.com.tr/master.m3u8", "Haber"),
-    TvChannel("TRT EBA", "https://tv-eba.medya.trt.com.tr/master.m3u8", "Eğitim")
+
+    // Spor, Belgesel & Çocuk
+    TvChannel("TRT Spor", "https://tv-trtspor1.medya.trt.com.tr/master.m3u8", "Spor"),
+    TvChannel("TRT Spor Yıldız", "https://tv-trtspor2.medya.trt.com.tr/master.m3u8", "Spor"),
+    TvChannel("A Spor", "https://trkvz-live.ercdn.net/asporhd/asporhd.m3u8", "Spor"),
+    TvChannel("TRT Belgesel", "https://tv-trtbelgesel.medya.trt.com.tr/master.m3u8", "Belgesel"),
+    TvChannel("TRT Çocuk", "https://tv-trtcocuk.medya.trt.com.tr/master.m3u8", "Çocuk"),
+    TvChannel("Minika Çocuk", "https://trkvz-live.ercdn.net/minikacocuk/minikacocuk.m3u8", "Çocuk"),
+    TvChannel("TRT Müzik", "https://tv-trtmuzik.medya.trt.com.tr/master.m3u8", "Müzik"),
+    TvChannel("Dream Türk", "https://demiroren-live.daioncdn.net/dreamturk/dreamturk.m3u8", "Müzik")
 )
 
 fun parseM3uContent(content: String): List<TvChannel> {
@@ -124,10 +156,11 @@ fun IsikTvApp() {
     // Arayüz Görünürlükleri
     var isChannelDrawerOpen by remember { mutableStateOf(true) }
     var isControlsVisible by remember { mutableStateOf(true) }
-    var activeDialog by remember { mutableStateOf<String?>(null) } // "menu", "settings", "about", "changelog", "m3u"
+    var activeDialog by remember { mutableStateOf<String?>(null) }
 
     // Oynatıcı Durumları
     var isPlaying by remember { mutableStateOf(true) }
+    var streamStatusText by remember { mutableStateOf("Canlı") }
     val maxVolume = remember { audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1) }
     var currentVolume by remember { mutableIntStateOf(audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)) }
     var brightness by remember { mutableFloatStateOf(0.5f) }
@@ -264,11 +297,25 @@ fun IsikTvApp() {
     val exoPlayer = remember {
         ExoPlayer.Builder(context).build().apply {
             playWhenReady = true
+            addListener(object : Player.Listener {
+                override fun onPlayerError(error: PlaybackException) {
+                    streamStatusText = "Yayın açılmadı (Link değişmiş olabilir - Harici oynatıcı veya M3U deneyin)"
+                }
+
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    streamStatusText = when (playbackState) {
+                        Player.STATE_BUFFERING -> "Yükleniyor..."
+                        Player.STATE_READY -> "Canlı"
+                        else -> streamStatusText
+                    }
+                }
+            })
         }
     }
 
     LaunchedEffect(selectedIndex, channels) {
         if (channels.isNotEmpty() && selectedIndex in channels.indices) {
+            streamStatusText = "Bağlanıyor..."
             val mediaItem = MediaItem.fromUri(channels[selectedIndex].streamUrl)
             exoPlayer.setMediaItem(mediaItem)
             exoPlayer.prepare()
@@ -390,7 +437,10 @@ fun IsikTvApp() {
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
                     IconButton(onClick = { isChannelDrawerOpen = !isChannelDrawerOpen }) {
                         Icon(Icons.Default.List, contentDescription = "Kanal Listesi", tint = Color.White)
                     }
@@ -400,24 +450,24 @@ fun IsikTvApp() {
                             text = currentChannel?.name ?: "IŞIK TV",
                             color = Color.White,
                             fontSize = 17.sp,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
                         )
                         Text(
-                            text = "${currentChannel?.group ?: "Canlı"} • v${BuildConfig.VERSION_NAME}",
+                            text = "${currentChannel?.group ?: "Ulusal"} • $streamStatusText • v${BuildConfig.VERSION_NAME}",
                             color = Color(0xFFAAAAAA),
-                            fontSize = 12.sp
+                            fontSize = 12.sp,
+                            maxLines = 1
                         )
                     }
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    // Harici Oynatıcı Butonu
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     IconButton(
                         onClick = { currentChannel?.let { openInExternalPlayer(it) } }
                     ) {
                         Icon(Icons.Default.OpenInNew, contentDescription = "Harici Oynatıcı", tint = Color.White)
                     }
-                    // Ekran Döndürme Butonu
                     IconButton(
                         onClick = {
                             val nextMode = when (orientationMode) {
@@ -436,7 +486,6 @@ fun IsikTvApp() {
                     ) {
                         Icon(Icons.Default.ScreenRotation, contentDescription = "Ekran Döndür", tint = Color.White)
                     }
-                    // Ana Menü / Ayarlar Butonu
                     IconButton(
                         onClick = { activeDialog = "menu" }
                     ) {
@@ -445,7 +494,7 @@ fun IsikTvApp() {
                 }
             }
 
-            // Alt Oynatma Kontrolleri (Önceki, Oynat/Duraklat, Sonraki, Ses -/+, Parlaklık -/+)
+            // Alt Oynatma Kontrolleri
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -458,7 +507,6 @@ fun IsikTvApp() {
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // Önceki Kanal
                     IconButton(onClick = {
                         if (channels.isNotEmpty()) {
                             selectedIndex = if (selectedIndex - 1 < 0) channels.size - 1 else selectedIndex - 1
@@ -467,11 +515,391 @@ fun IsikTvApp() {
                         Icon(Icons.Default.SkipPrevious, contentDescription = "Önceki Kanal", tint = Color.White)
                     }
 
-                    // Ses Azalt
                     IconButton(onClick = { changeVolume(-1) }) {
                         Icon(Icons.Default.VolumeDown, contentDescription = "Ses Azalt", tint = Color.White)
                     }
 
-                    // Oynat / Duraklat
                     IconButton(
-                        on
+                        onClick = {
+                            if (exoPlayer.isPlaying) {
+                                exoPlayer.pause()
+                                isPlaying = false
+                            } else {
+                                exoPlayer.play()
+                                isPlaying = true
+                            }
+                        },
+                        modifier = Modifier
+                            .background(Color(0xFFE50914), CircleShape)
+                            .size(44.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                            contentDescription = "Oynat/Duraklat",
+                            tint = Color.White
+                        )
+                    }
+
+                    IconButton(onClick = { changeVolume(1) }) {
+                        Icon(Icons.Default.VolumeUp, contentDescription = "Ses Artır", tint = Color.White)
+                    }
+
+                    IconButton(onClick = {
+                        val nextB = if (brightness >= 0.9f) 0.25f else brightness + 0.25f
+                        changeBrightness(nextB - brightness)
+                    }) {
+                        Icon(Icons.Default.BrightnessMedium, contentDescription = "Parlaklık", tint = Color.White)
+                    }
+
+                    IconButton(onClick = {
+                        if (channels.isNotEmpty()) {
+                            selectedIndex = (selectedIndex + 1) % channels.size
+                        }
+                    }) {
+                        Icon(Icons.Default.SkipNext, contentDescription = "Sonraki Kanal", tint = Color.White)
+                    }
+                }
+            }
+        }
+
+        // Sol Kanal Listesi Paneli
+        if (isChannelDrawerOpen) {
+            Column(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .width(290.dp)
+                    .background(Color(0xEB0D0D0D))
+                    .padding(14.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "IŞIK TV (${channels.size})",
+                        color = Color.White,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    TextButton(onClick = {
+                        inputUrl = savedM3uUrl
+                        activeDialog = "m3u"
+                    }) {
+                        Text("+ M3U", color = Color(0xFFE50914), fontWeight = FontWeight.Bold)
+                    }
+                }
+
+                if (isLoading) {
+                    Text("Liste yükleniyor...", color = Color.Gray, fontSize = 12.sp)
+                }
+
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    itemsIndexed(channels) { index, channel ->
+                        var isFocused by remember { mutableStateOf(false) }
+                        val isSelected = index == selectedIndex
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .onFocusChanged { isFocused = it.isFocused }
+                                .focusable()
+                                .background(
+                                    color = when {
+                                        isFocused -> Color(0xFFE50914)
+                                        isSelected -> Color(0xFF2C2C2C)
+                                        else -> Color(0xFF191919)
+                                    },
+                                    shape = RoundedCornerShape(8.dp)
+                                )
+                                .border(
+                                    width = if (isFocused) 2.dp else 0.dp,
+                                    color = Color.White,
+                                    shape = RoundedCornerShape(8.dp)
+                                )
+                                .clickable { selectedIndex = index }
+                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "${index + 1}. ${channel.name}",
+                                    color = Color.White,
+                                    fontSize = 14.sp,
+                                    fontWeight = if (isSelected || isFocused) FontWeight.Bold else FontWeight.Normal,
+                                    maxLines = 1,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = channel.group,
+                                    color = Color.Gray,
+                                    fontSize = 11.sp
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // MENÜ SAYFASI
+        if (activeDialog == "menu") {
+            AlertDialog(
+                onDismissRequest = { activeDialog = null },
+                containerColor = Color(0xFF181818),
+                title = { Text("IŞIK TV Menü", color = Color.White, fontWeight = FontWeight.Bold) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        MenuRowButton("M3U Oynatma Listesi Ekle / Düzenle") {
+                            inputUrl = savedM3uUrl
+                            activeDialog = "m3u"
+                        }
+                        MenuRowButton("Harici Oynatıcıda Aç (VLC / MX)") {
+                            activeDialog = null
+                            currentChannel?.let { openInExternalPlayer(it) }
+                        }
+                        MenuRowButton("Ayarlar ve Güncelleme") {
+                            activeDialog = "settings"
+                        }
+                        MenuRowButton("Değişiklik Geçmişi (Changelog)") {
+                            activeDialog = "changelog"
+                        }
+                        MenuRowButton("Hakkında & Sürüm Bilgisi") {
+                            activeDialog = "about"
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { activeDialog = null }) {
+                        Text("Kapat", color = Color.LightGray)
+                    }
+                }
+            )
+        }
+
+        // AYARLAR & OTOMATİK GÜNCELLEME SAYFASI
+        if (activeDialog == "settings") {
+            AlertDialog(
+                onDismissRequest = { activeDialog = null },
+                containerColor = Color(0xFF181818),
+                title = { Text("Ayarlar", color = Color.White, fontWeight = FontWeight.Bold) },
+                text = {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.verticalScroll(rememberScrollState())
+                    ) {
+                        Text("Ekran Yönü:", color = Color.LightGray, fontSize = 13.sp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = { applyOrientation("auto") },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (orientationMode == "auto") Color(0xFFE50914) else Color(0xFF2C2C2C)
+                                )
+                            ) { Text("Otomatik", fontSize = 12.sp) }
+                            Button(
+                                onClick = { applyOrientation("landscape") },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (orientationMode == "landscape") Color(0xFFE50914) else Color(0xFF2C2C2C)
+                                )
+                            ) { Text("Yatay", fontSize = 12.sp) }
+                            Button(
+                                onClick = { applyOrientation("portrait") },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (orientationMode == "portrait") Color(0xFFE50914) else Color(0xFF2C2C2C)
+                                )
+                            ) { Text("Dikey", fontSize = 12.sp) }
+                        }
+
+                        HorizontalDivider(color = Color.DarkGray)
+
+                        Text("Otomatik Güncelleme (GitHub):", color = Color.LightGray, fontSize = 13.sp)
+                        Text(updateStatus, color = Color.White, fontSize = 13.sp)
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = { scope.launch { checkGitHubUpdate() } },
+                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2C2C2C))
+                            ) {
+                                Text("Güncellemeleri Denetle", color = Color.White, fontSize = 12.sp)
+                            }
+                            if (latestReleaseUrl != null) {
+                                Button(
+                                    onClick = {
+                                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(latestReleaseUrl))
+                                        context.startActivity(intent)
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE50914))
+                                ) {
+                                    Text("İndir", color = Color.White, fontSize = 12.sp)
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { activeDialog = "menu" }) {
+                        Text("Geri", color = Color.LightGray)
+                    }
+                }
+            )
+        }
+
+        // HAKKINDA SAYFASI
+        if (activeDialog == "about") {
+            AlertDialog(
+                onDismissRequest = { activeDialog = null },
+                containerColor = Color(0xFF181818),
+                title = { Text("Hakkında", color = Color.White, fontWeight = FontWeight.Bold) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("IŞIK TV", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                        Text("Versiyon: v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})", color = Color(0xFFE50914), fontSize = 14.sp)
+                        Text(
+                            "Android telefonlar ve Google TV / Android TV cihazları için geliştirilmiş reklamsız M3U / HLS canlı yayın oynatıcısı.",
+                            color = Color.LightGray,
+                            fontSize = 13.sp
+                        )
+                        Text("Altyapı: Media3 ExoPlayer & Jetpack Compose", color = Color.Gray, fontSize = 12.sp)
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { activeDialog = "menu" }) {
+                        Text("Geri", color = Color.LightGray)
+                    }
+                }
+            )
+        }
+
+        // CHANGELOG SAYFASI
+        if (activeDialog == "changelog") {
+            AlertDialog(
+                onDismissRequest = { activeDialog = null },
+                containerColor = Color(0xFF181818),
+                title = { Text("Değişiklik Geçmişi", color = Color.White, fontWeight = FontWeight.Bold) },
+                text = {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.verticalScroll(rememberScrollState())
+                    ) {
+                        Text("v1.1 (Güncel)", color = Color(0xFFE50914), fontWeight = FontWeight.Bold)
+                        Text(
+                            "• 37 ulusal, haber, spor, belgesel ve çocuk kanalı eklendi\n" +
+                            "• Oynatıcı kontrolleri eklendi (Ses +/-, Parlaklık, Önceki/Sonraki Kanal, Duraklat/Oynat)\n" +
+                            "• Ekranda yukarı/aşağı kaydırma ile ses ve parlaklık ayarı eklendi\n" +
+                            "• Menü, Ayarlar, Hakkında ve Changelog sayfaları eklendi\n" +
+                            "• Harici oynatıcı (VLC / MX Player) desteği eklendi\n" +
+                            "• Yatay / Dikey / Otomatik ekran döndürme desteği eklendi\n" +
+                            "• GitHub üzerinden otomatik güncelleme kontrolü eklendi",
+                            color = Color.LightGray,
+                            fontSize = 13.sp
+                        )
+                        HorizontalDivider(color = Color.DarkGray)
+                        Text("v1.0", color = Color.White, fontWeight = FontWeight.Bold)
+                        Text(
+                            "• İlk sürüm: Temel M3U/M3U8 oynatıcı ve TRT kanal listesi.",
+                            color = Color.Gray,
+                            fontSize = 13.sp
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { activeDialog = "menu" }) {
+                        Text("Geri", color = Color.LightGray)
+                    }
+                }
+            )
+        }
+
+        // M3U URL EKLEME SAYFASI
+        if (activeDialog == "m3u") {
+            AlertDialog(
+                onDismissRequest = { activeDialog = null },
+                containerColor = Color(0xFF181818),
+                title = { Text("M3U / M3U8 Oynatma Listesi", color = Color.White) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "Kendi M3U linkinizi yapıştırın veya alttan hazır Türkiye listesini tek tıkla doldurun:",
+                            color = Color(0xFFCCCCCC),
+                            fontSize = 13.sp
+                        )
+                        OutlinedTextField(
+                            value = inputUrl,
+                            onValueChange = { inputUrl = it },
+                            singleLine = true,
+                            placeholder = { Text("https://.../tr.m3u", color = Color.Gray) },
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedTextColor = Color.White,
+                                unfocusedTextColor = Color.White,
+                                focusedBorderColor = Color(0xFFE50914),
+                                unfocusedBorderColor = Color.Gray
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        TextButton(
+                            onClick = {
+                                inputUrl = "https://iptv-org.github.io/iptv/countries/tr.m3u"
+                            }
+                        ) {
+                            Text("Hazır Liste Doldur (iptv-org Türkiye)", color = Color(0xFF64B5F6), fontSize = 12.sp)
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            activeDialog = null
+                            if (inputUrl.isBlank()) {
+                                prefs.edit().remove("m3u_url").apply()
+                                savedM3uUrl = ""
+                                channels = getDefaultChannels()
+                                selectedIndex = 0
+                            } else {
+                                scope.launch { loadM3uFromUrl(inputUrl) }
+                            }
+                        }
+                    ) {
+                        Text("Kaydet ve Yükle", color = Color(0xFFE50914), fontWeight = FontWeight.Bold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { activeDialog = null }) {
+                        Text("İptal", color = Color.LightGray)
+                    }
+                }
+            )
+        }
+    }
+}
+
+@Composable
+fun MenuRowButton(title: String, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .onFocusChanged { focused = it.isFocused }
+            .focusable()
+            .background(
+                color = if (focused) Color(0xFFE50914) else Color(0xFF262626),
+                shape = RoundedCornerShape(8.dp)
+            )
+            .border(
+                width = if (focused) 2.dp else 0.dp,
+                color = Color.White,
+                shape = RoundedCornerShape(8.dp)
+            )
+            .clickable { onClick() }
+            .padding(horizontal = 14.dp, vertical = 12.dp)
+    ) {
+        Text(text = title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+    }
+}
