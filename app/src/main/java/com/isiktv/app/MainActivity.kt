@@ -70,7 +70,6 @@ class MainActivity : ComponentActivity() {
 }
 
 fun getDefaultChannels(): List<TvChannel> = listOf(
-    // Ulusal Kanallar
     TvChannel("TRT 1", "https://tv-trt1.medya.trt.com.tr/master.m3u8", "Ulusal"),
     TvChannel("ATV", "https://trkvz-live.ercdn.net/atvhd/atvhd.m3u8", "Ulusal"),
     TvChannel("Show TV", "https://ciner-live.ercdn.net/showtv/showtv.m3u8", "Ulusal"),
@@ -89,8 +88,6 @@ fun getDefaultChannels(): List<TvChannel> = listOf(
     TvChannel("TRT Türk", "https://tv-trtturk.medya.trt.com.tr/master.m3u8", "Ulusal"),
     TvChannel("TRT Avaz", "https://tv-trtavaz.medya.trt.com.tr/master.m3u8", "Ulusal"),
     TvChannel("TRT Kurdi", "https://tv-trtkurdi.medya.trt.com.tr/master.m3u8", "Ulusal"),
-
-    // Haber Kanalları
     TvChannel("TRT Haber", "https://tv-trthaber.medya.trt.com.tr/master.m3u8", "Haber"),
     TvChannel("Habertürk", "https://ciner-live.ercdn.net/haberturktv/haberturktv.m3u8", "Haber"),
     TvChannel("NTV", "https://dogus-live.daioncdn.net/ntv/ntv.m3u8", "Haber"),
@@ -102,8 +99,6 @@ fun getDefaultChannels(): List<TvChannel> = listOf(
     TvChannel("24 TV", "https://turkmedya-live.ercdn.net/tv24/tv24.m3u8", "Haber"),
     TvChannel("Bloomberg HT", "https://ciner-live.ercdn.net/bloomberght/bloomberght.m3u8", "Haber"),
     TvChannel("TRT World", "https://tv-trtworld.medya.trt.com.tr/master.m3u8", "Haber"),
-
-    // Spor, Belgesel & Çocuk
     TvChannel("TRT Spor", "https://tv-trtspor1.medya.trt.com.tr/master.m3u8", "Spor"),
     TvChannel("TRT Spor Yıldız", "https://tv-trtspor2.medya.trt.com.tr/master.m3u8", "Spor"),
     TvChannel("A Spor", "https://trkvz-live.ercdn.net/asporhd/asporhd.m3u8", "Spor"),
@@ -153,12 +148,10 @@ fun IsikTvApp() {
     var channels by remember { mutableStateOf(getDefaultChannels()) }
     var selectedIndex by remember { mutableIntStateOf(0) }
 
-    // Arayüz Görünürlükleri
     var isChannelDrawerOpen by remember { mutableStateOf(true) }
     var isControlsVisible by remember { mutableStateOf(true) }
     var activeDialog by remember { mutableStateOf<String?>(null) }
 
-    // Oynatıcı Durumları
     var isPlaying by remember { mutableStateOf(true) }
     var streamStatusText by remember { mutableStateOf("Canlı") }
     val maxVolume = remember { audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1) }
@@ -167,7 +160,6 @@ fun IsikTvApp() {
     var gestureIndicatorText by remember { mutableStateOf<String?>(null) }
     var orientationMode by remember { mutableStateOf(prefs.getString("orientation", "auto") ?: "auto") }
 
-    // Güncelleme Durumu
     var updateStatus by remember { mutableStateOf("Sürüm kontrol edilmedi") }
     var latestReleaseUrl by remember { mutableStateOf<String?>(null) }
 
@@ -398,7 +390,6 @@ fun IsikTvApp() {
                 if (!isControlsVisible) isChannelDrawerOpen = false
             }
     ) {
-        // Video Oynatıcı
         AndroidView(
             factory = { ctx ->
                 PlayerView(ctx).apply {
@@ -409,7 +400,6 @@ fun IsikTvApp() {
             modifier = Modifier.fillMaxSize()
         )
 
-        // Ortada Ses / Parlaklık Kaydırma Göstergesi
         if (gestureIndicatorText != null) {
             Box(
                 modifier = Modifier
@@ -426,7 +416,6 @@ fun IsikTvApp() {
             }
         }
 
-        // Üst Bilgi ve Menü Barı
         if (isControlsVisible) {
             Row(
                 modifier = Modifier
@@ -494,7 +483,6 @@ fun IsikTvApp() {
                 }
             }
 
-            // Alt Oynatma Kontrolleri
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -562,7 +550,6 @@ fun IsikTvApp() {
             }
         }
 
-        // Sol Kanal Listesi Paneli
         if (isChannelDrawerOpen) {
             Column(
                 modifier = Modifier
@@ -650,7 +637,6 @@ fun IsikTvApp() {
             }
         }
 
-        // MENÜ SAYFASI
         if (activeDialog == "menu") {
             AlertDialog(
                 onDismissRequest = { activeDialog = null },
@@ -685,7 +671,6 @@ fun IsikTvApp() {
             )
         }
 
-        // AYARLAR & OTOMATİK GÜNCELLEME SAYFASI
         if (activeDialog == "settings") {
             AlertDialog(
                 onDismissRequest = { activeDialog = null },
@@ -752,7 +737,6 @@ fun IsikTvApp() {
             )
         }
 
-        // HAKKINDA SAYFASI
         if (activeDialog == "about") {
             AlertDialog(
                 onDismissRequest = { activeDialog = null },
@@ -778,7 +762,6 @@ fun IsikTvApp() {
             )
         }
 
-        // CHANGELOG SAYFASI
         if (activeDialog == "changelog") {
             AlertDialog(
                 onDismissRequest = { activeDialog = null },
@@ -791,6 +774,7 @@ fun IsikTvApp() {
                     ) {
                         Text("v1.1 (Güncel)", color = Color(0xFFE50914), fontWeight = FontWeight.Bold)
                         Text(
+                            "• Özel IŞIK TV uygulama ikonu ve Google TV banner'ı eklendi\n" +
                             "• 37 ulusal, haber, spor, belgesel ve çocuk kanalı eklendi\n" +
                             "• Oynatıcı kontrolleri eklendi (Ses +/-, Parlaklık, Önceki/Sonraki Kanal, Duraklat/Oynat)\n" +
                             "• Ekranda yukarı/aşağı kaydırma ile ses ve parlaklık ayarı eklendi\n" +
@@ -818,7 +802,6 @@ fun IsikTvApp() {
             )
         }
 
-        // M3U URL EKLEME SAYFASI
         if (activeDialog == "m3u") {
             AlertDialog(
                 onDismissRequest = { activeDialog = null },
