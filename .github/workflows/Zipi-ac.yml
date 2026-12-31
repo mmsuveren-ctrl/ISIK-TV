@@ -21,15 +21,15 @@ jobs:
       - name: ZIP Dosyasını Aç ve Gereksizleri Sil
         run: |
           if [ -f "ISIK-TV.zip" ]; then
-            unzip -o ISIK-TV.zip -d .
+            unzip -o ISIK-TV.zip -x ".github/*" -d .
             rm -f ISIK-TV.zip
             rm -rf __MACOSX .DS_Store Thumbs.db
             find . -name ".DS_Store" -type f -delete
             find . -name "Thumbs.db" -type f -delete
             find . -name "__MACOSX" -type d -exec rm -rf {} +
           else
-            echo "ISIK-TV.zip bulunamadı, işlem atlanıyor."
-            exit 0
+            echo "ISIK-TV.zip bulunamadı."
+            exit 1
           fi
 
       - name: Değişiklikleri GitHub'a Kaydet
@@ -38,8 +38,6 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add -A
           if ! git diff --staged --quiet; then
-            git commit -m "ISIK-TV.zip açıldı ve gereksiz dosyalar temizlendi"
+            git commit -m "ISIK-TV.zip açıldı ve temizlendi"
             git push
-          else
-            echo "Commit edilecek değişiklik yok."
           fi
