@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.outlined.StarOutline
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -48,15 +49,19 @@ import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.Locale
 import kotlin.math.roundToInt
 
 data class TvChannel(
+    val id: String,
     val name: String,
     val streamUrl: String,
-    val group: String = "Ulusal"
+    val group: String = "Ulusal",
+    val isFavorite: Boolean = false
 )
 
 class MainActivity : ComponentActivity() {
@@ -69,45 +74,143 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-fun getDefaultChannels(): List<TvChannel> = listOf(
-    TvChannel("TRT 1", "https://tv-trt1.medya.trt.com.tr/master.m3u8", "Ulusal"),
-    TvChannel("ATV", "https://trkvz-live.ercdn.net/atvhd/atvhd.m3u8", "Ulusal"),
-    TvChannel("Show TV", "https://ciner-live.ercdn.net/showtv/showtv.m3u8", "Ulusal"),
-    TvChannel("Star TV", "https://dogus-live.daioncdn.net/startv/startv.m3u8", "Ulusal"),
-    TvChannel("Kanal D", "https://demiroren-live.daioncdn.net/kanald/kanald.m3u8", "Ulusal"),
-    TvChannel("NOW TV", "https://uyum-live.ercdn.net/foxtv/foxtv.m3u8", "Ulusal"),
-    TvChannel("TV8", "https://tv8-live.daioncdn.net/tv8/tv8.m3u8", "Ulusal"),
-    TvChannel("TV8.5", "https://tv8-live.daioncdn.net/tv8bucuk/tv8bucuk.m3u8", "Ulusal"),
-    TvChannel("Kanal 7", "https://kanal7-live.daioncdn.net/kanal7/kanal7.m3u8", "Ulusal"),
-    TvChannel("Beyaz TV", "https://beyaztv-live.daioncdn.net/beyaztv/beyaztv.m3u8", "Ulusal"),
-    TvChannel("360 TV", "https://turkmedya-live.ercdn.net/tv360/tv360.m3u8", "Ulusal"),
-    TvChannel("Teve2", "https://demiroren-live.daioncdn.net/teve2/teve2.m3u8", "Ulusal"),
-    TvChannel("TLC", "https://dogus-live.daioncdn.net/tlc/tlc.m3u8", "Ulusal"),
-    TvChannel("DMAX", "https://dogus-live.daioncdn.net/dmax/dmax.m3u8", "Ulusal"),
-    TvChannel("A2", "https://trkvz-live.ercdn.net/a2tv/a2tv.m3u8", "Ulusal"),
-    TvChannel("TRT Türk", "https://tv-trtturk.medya.trt.com.tr/master.m3u8", "Ulusal"),
-    TvChannel("TRT Avaz", "https://tv-trtavaz.medya.trt.com.tr/master.m3u8", "Ulusal"),
-    TvChannel("TRT Kurdi", "https://tv-trtkurdi.medya.trt.com.tr/master.m3u8", "Ulusal"),
-    TvChannel("TRT Haber", "https://tv-trthaber.medya.trt.com.tr/master.m3u8", "Haber"),
-    TvChannel("Habertürk", "https://ciner-live.ercdn.net/haberturktv/haberturktv.m3u8", "Haber"),
-    TvChannel("NTV", "https://dogus-live.daioncdn.net/ntv/ntv.m3u8", "Haber"),
-    TvChannel("CNN Türk", "https://demiroren-live.daioncdn.net/cnnturk/cnnturk.m3u8", "Haber"),
-    TvChannel("A Haber", "https://trkvz-live.ercdn.net/ahaberhd/ahaberhd.m3u8", "Haber"),
-    TvChannel("Sözcü TV", "https://szctv-live.ercdn.net/szctv/szctv.m3u8", "Haber"),
-    TvChannel("Halk TV", "https://halktv-live.daioncdn.net/halktv/halktv.m3u8", "Haber"),
-    TvChannel("TV100", "https://tv100-live.daioncdn.net/tv100/tv100.m3u8", "Haber"),
-    TvChannel("24 TV", "https://turkmedya-live.ercdn.net/tv24/tv24.m3u8", "Haber"),
-    TvChannel("Bloomberg HT", "https://ciner-live.ercdn.net/bloomberght/bloomberght.m3u8", "Haber"),
-    TvChannel("TRT World", "https://tv-trtworld.medya.trt.com.tr/master.m3u8", "Haber"),
-    TvChannel("TRT Spor", "https://tv-trtspor1.medya.trt.com.tr/master.m3u8", "Spor"),
-    TvChannel("TRT Spor Yıldız", "https://tv-trtspor2.medya.trt.com.tr/master.m3u8", "Spor"),
-    TvChannel("A Spor", "https://trkvz-live.ercdn.net/asporhd/asporhd.m3u8", "Spor"),
-    TvChannel("TRT Belgesel", "https://tv-trtbelgesel.medya.trt.com.tr/master.m3u8", "Belgesel"),
-    TvChannel("TRT Çocuk", "https://tv-trtcocuk.medya.trt.com.tr/master.m3u8", "Çocuk"),
-    TvChannel("Minika Çocuk", "https://trkvz-live.ercdn.net/minikacocuk/minikacocuk.m3u8", "Çocuk"),
-    TvChannel("TRT Müzik", "https://tv-trtmuzik.medya.trt.com.tr/master.m3u8", "Müzik"),
-    TvChannel("Dream Türk", "https://demiroren-live.daioncdn.net/dreamturk/dreamturk.m3u8", "Müzik")
+// Türksat Standart Ulusal Kanal Sıralaması
+val TURKSAT_ORDER = listOf(
+    "trt 1", "trt1",
+    "atv",
+    "show tv", "show",
+    "star tv", "star",
+    "kanal d", "kanald",
+    "now", "now tv", "fox", "fox tv",
+    "tv8", "tv 8",
+    "tv8.5", "tv 8.5", "tv8,5",
+    "kanal 7", "kanal7",
+    "beyaz tv", "beyaz",
+    "360", "360 tv", "tv 360",
+    "teve2", "teve 2",
+    "tlc",
+    "dmax",
+    "a2",
+    "trt haber",
+    "haberturk", "habertürk",
+    "ntv",
+    "cnn turk", "cnn türk",
+    "a haber", "ahaber",
+    "sozcu tv", "sözcü tv", "szc",
+    "halk tv",
+    "tv100", "tv 100",
+    "24 tv", "kanal 24",
+    "bloomberg ht",
+    "trt spor",
+    "trt spor yildiz", "trt spor yıldız",
+    "a spor", "aspor",
+    "trt belgesel",
+    "trt cocuk", "trt çocuk",
+    "minika cocuk", "minika çocuk",
+    "minika go",
+    "trt muzik", "trt müzik",
+    "dream turk", "dream türk",
+    "kral pop", "kral tv",
+    "trt turk", "trt türk",
+    "trt avaz",
+    "trt kurdi", "trt kürdi",
+    "trt world",
+    "trt eba"
 )
+
+fun getTurksatRank(name: String): Int {
+    val clean = name.lowercase(Locale("tr", "TR"))
+        .replace("hd", "")
+        .replace("tr", "")
+        .replace("(", "")
+        .replace(")", "")
+        .trim()
+    val idx = TURKSAT_ORDER.indexOfFirst { key ->
+        clean == key || clean.startsWith("$key ") || clean.contains(key)
+    }
+    return if (idx == -1) 999 else idx
+}
+
+fun sortByTurksat(list: List<TvChannel>): List<TvChannel> {
+    return list.sortedWith(compareBy<TvChannel> { getTurksatRank(it.name) })
+}
+
+fun getDefaultChannels(): List<TvChannel> = listOf(
+    TvChannel("c1", "TRT 1", "https://tv-trt1.medya.trt.com.tr/master.m3u8", "Ulusal"),
+    TvChannel("c2", "ATV", "https://trkvz-live.ercdn.net/atvhd/atvhd.m3u8", "Ulusal"),
+    TvChannel("c3", "Show TV", "https://ciner-live.ercdn.net/showtv/showtv.m3u8", "Ulusal"),
+    TvChannel("c4", "Star TV", "https://dogus-live.daioncdn.net/startv/startv.m3u8", "Ulusal"),
+    TvChannel("c5", "Kanal D", "https://demiroren-live.daioncdn.net/kanald/kanald.m3u8", "Ulusal"),
+    TvChannel("c6", "NOW TV", "https://uyum-live.ercdn.net/foxtv/foxtv.m3u8", "Ulusal"),
+    TvChannel("c7", "TV8", "https://tv8-live.daioncdn.net/tv8/tv8.m3u8", "Ulusal"),
+    TvChannel("c8", "TV8.5", "https://tv8-live.daioncdn.net/tv8bucuk/tv8bucuk.m3u8", "Ulusal"),
+    TvChannel("c9", "Kanal 7", "https://kanal7-live.daioncdn.net/kanal7/kanal7.m3u8", "Ulusal"),
+    TvChannel("c10", "Beyaz TV", "https://beyaztv-live.daioncdn.net/beyaztv/beyaztv.m3u8", "Ulusal"),
+    TvChannel("c11", "360 TV", "https://turkmedya-live.ercdn.net/tv360/tv360.m3u8", "Ulusal"),
+    TvChannel("c12", "Teve2", "https://demiroren-live.daioncdn.net/teve2/teve2.m3u8", "Ulusal"),
+    TvChannel("c13", "TLC", "https://dogus-live.daioncdn.net/tlc/tlc.m3u8", "Ulusal"),
+    TvChannel("c14", "DMAX", "https://dogus-live.daioncdn.net/dmax/dmax.m3u8", "Ulusal"),
+    TvChannel("c15", "A2", "https://trkvz-live.ercdn.net/a2tv/a2tv.m3u8", "Ulusal"),
+    TvChannel("c16", "TRT Haber", "https://tv-trthaber.medya.trt.com.tr/master.m3u8", "Haber"),
+    TvChannel("c17", "Habertürk", "https://ciner-live.ercdn.net/haberturktv/haberturktv.m3u8", "Haber"),
+    TvChannel("c18", "NTV", "https://dogus-live.daioncdn.net/ntv/ntv.m3u8", "Haber"),
+    TvChannel("c19", "CNN Türk", "https://demiroren-live.daioncdn.net/cnnturk/cnnturk.m3u8", "Haber"),
+    TvChannel("c20", "A Haber", "https://trkvz-live.ercdn.net/ahaberhd/ahaberhd.m3u8", "Haber"),
+    TvChannel("c21", "Sözcü TV", "https://szctv-live.ercdn.net/szctv/szctv.m3u8", "Haber"),
+    TvChannel("c22", "Halk TV", "https://halktv-live.daioncdn.net/halktv/halktv.m3u8", "Haber"),
+    TvChannel("c23", "TV100", "https://tv100-live.daioncdn.net/tv100/tv100.m3u8", "Haber"),
+    TvChannel("c24", "24 TV", "https://turkmedya-live.ercdn.net/tv24/tv24.m3u8", "Haber"),
+    TvChannel("c25", "Bloomberg HT", "https://ciner-live.ercdn.net/bloomberght/bloomberght.m3u8", "Haber"),
+    TvChannel("c26", "TRT Spor", "https://tv-trtspor1.medya.trt.com.tr/master.m3u8", "Spor"),
+    TvChannel("c27", "TRT Spor Yıldız", "https://tv-trtspor2.medya.trt.com.tr/master.m3u8", "Spor"),
+    TvChannel("c28", "A Spor", "https://trkvz-live.ercdn.net/asporhd/asporhd.m3u8", "Spor"),
+    TvChannel("c29", "TRT Belgesel", "https://tv-trtbelgesel.medya.trt.com.tr/master.m3u8", "Belgesel"),
+    TvChannel("c30", "TRT Çocuk", "https://tv-trtcocuk.medya.trt.com.tr/master.m3u8", "Çocuk"),
+    TvChannel("c31", "Minika Çocuk", "https://trkvz-live.ercdn.net/minikacocuk/minikacocuk.m3u8", "Çocuk"),
+    TvChannel("c32", "TRT Müzik", "https://tv-trtmuzik.medya.trt.com.tr/master.m3u8", "Müzik"),
+    TvChannel("c33", "Dream Türk", "https://demiroren-live.daioncdn.net/dreamturk/dreamturk.m3u8", "Müzik"),
+    TvChannel("c34", "TRT Türk", "https://tv-trtturk.medya.trt.com.tr/master.m3u8", "Ulusal"),
+    TvChannel("c35", "TRT Avaz", "https://tv-trtavaz.medya.trt.com.tr/master.m3u8", "Ulusal"),
+    TvChannel("c36", "TRT Kurdi", "https://tv-trtkurdi.medya.trt.com.tr/master.m3u8", "Ulusal"),
+    TvChannel("c37", "TRT World", "https://tv-trtworld.medya.trt.com.tr/master.m3u8", "Haber")
+)
+
+fun saveChannelsToPrefs(prefs: android.content.SharedPreferences, list: List<TvChannel>) {
+    val arr = JSONArray()
+    list.forEach { ch ->
+        val obj = JSONObject()
+        obj.put("id", ch.id)
+        obj.put("name", ch.name)
+        obj.put("url", ch.streamUrl)
+        obj.put("group", ch.group)
+        obj.put("fav", ch.isFavorite)
+        arr.put(obj)
+    }
+    prefs.edit().putString("saved_channels_json", arr.toString()).apply()
+}
+
+fun loadChannelsFromPrefs(prefs: android.content.SharedPreferences): List<TvChannel> {
+    val raw = prefs.getString("saved_channels_json", null) ?: return getDefaultChannels()
+    return try {
+        val arr = JSONArray(raw)
+        val out = mutableListOf<TvChannel>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.getJSONObject(i)
+            out.add(
+                TvChannel(
+                    id = obj.optString("id", "ch_$i"),
+                    name = obj.optString("name", "Kanal ${i + 1}"),
+                    streamUrl = obj.optString("url", ""),
+                    group = obj.optString("group", "Ulusal"),
+                    isFavorite = obj.optBoolean("fav", false)
+                )
+            )
+        }
+        if (out.isEmpty()) getDefaultChannels() else out
+    } catch (e: Exception) {
+        getDefaultChannels()
+    }
+}
 
 fun parseM3uContent(content: String): List<TvChannel> {
     val result = mutableListOf<TvChannel>()
@@ -129,11 +232,19 @@ fun parseM3uContent(content: String): List<TvChannel> {
             currentGroup = groupMatch?.groupValues?.get(1)?.ifBlank { "Genel" } ?: "Genel"
         } else if (!line.startsWith("#") && (line.startsWith("http://") || line.startsWith("https://"))) {
             val name = currentName ?: "Kanal ${result.size + 1}"
-            result.add(TvChannel(name = name, streamUrl = line, group = currentGroup))
+            result.add(
+                TvChannel(
+                    id = "m3u_${result.size}_${name.hashCode()}",
+                    name = name,
+                    streamUrl = line,
+                    group = currentGroup
+                )
+            )
             currentName = null
         }
     }
-    return result
+    // M3U listesini de Türksat sırasına göre diz
+    return sortByTurksat(result)
 }
 
 @Composable
@@ -145,17 +256,41 @@ fun IsikTvApp() {
     val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
 
     var savedM3uUrl by remember { mutableStateOf(prefs.getString("m3u_url", "") ?: "") }
-    var channels by remember { mutableStateOf(getDefaultChannels()) }
-    var selectedIndex by remember { mutableIntStateOf(0) }
+    var channels by remember { mutableStateOf(loadChannelsFromPrefs(prefs)) }
+    var showOnlyFavorites by remember { mutableStateOf(false) }
+    var activeChannelId by remember { mutableStateOf(channels.firstOrNull()?.id ?: "") }
+
+    // Filtrelenmiş aktif liste (Tümü veya Favoriler)
+    val displayedChannels = remember(channels, showOnlyFavorites) {
+        if (showOnlyFavorites) {
+            val favs = channels.filter { it.isFavorite }
+            if (favs.isEmpty()) channels else favs
+        } else {
+            channels
+        }
+    }
+
+    val selectedIndex = remember(displayedChannels, activeChannelId) {
+        val idx = displayedChannels.indexOfFirst { it.id == activeChannelId }
+        if (idx >= 0) idx else 0
+    }
 
     var isChannelDrawerOpen by remember { mutableStateOf(true) }
     var isControlsVisible by remember { mutableStateOf(true) }
-    var activeDialog by remember { mutableStateOf<String?>(null) }
+    var activeDialog by remember { mutableStateOf<String?>(null) } // "menu", "settings", "about", "changelog", "m3u", "edit_channels", "exit_confirm"
+
+    // Kanal Düzenleme Seçili Kanal
+    var editingChannel by remember { mutableStateOf<TvChannel?>(null) }
+    var editingNameInput by remember { mutableStateOf("") }
 
     var isPlaying by remember { mutableStateOf(true) }
     var streamStatusText by remember { mutableStateOf("Canlı") }
+
+    // Pürüzsüz (Float tabanlı) Ses ve Parlaklık Kontrolü
     val maxVolume = remember { audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1) }
-    var currentVolume by remember { mutableIntStateOf(audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)) }
+    var smoothVolumeLevel by remember {
+        mutableFloatStateOf(audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / maxVolume.toFloat())
+    }
     var brightness by remember { mutableFloatStateOf(0.5f) }
     var gestureIndicatorText by remember { mutableStateOf<String?>(null) }
     var orientationMode by remember { mutableStateOf(prefs.getString("orientation", "auto") ?: "auto") }
@@ -165,6 +300,21 @@ fun IsikTvApp() {
 
     var inputUrl by remember { mutableStateOf(savedM3uUrl) }
     var isLoading by remember { mutableStateOf(false) }
+
+    fun updateChannelsList(newList: List<TvChannel>) {
+        channels = newList
+        saveChannelsToPrefs(prefs, newList)
+    }
+
+    fun toggleFavorite(channelId: String) {
+        val updated = channels.map {
+            if (it.id == channelId) it.copy(isFavorite = !it.isFavorite) else it
+        }
+        updateChannelsList(updated)
+        if (showOnlyFavorites && updated.none { it.isFavorite }) {
+            showOnlyFavorites = false
+        }
+    }
 
     fun applyOrientation(mode: String) {
         orientationMode = mode
@@ -180,12 +330,22 @@ fun IsikTvApp() {
         applyOrientation(orientationMode)
     }
 
-    fun changeVolume(delta: Int) {
-        val newVol = (currentVolume + delta).coerceIn(0, maxVolume)
-        audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, newVol, 0)
-        currentVolume = newVol
-        val pct = ((newVol.toFloat() / maxVolume) * 100).roundToInt()
+    // Takılma yapmayan akıcı ses ayarı
+    fun setSmoothVolume(newFraction: Float) {
+        val clamped = newFraction.coerceIn(0f, 1f)
+        smoothVolumeLevel = clamped
+        val targetStep = (clamped * maxVolume).roundToInt().coerceIn(0, maxVolume)
+        if (audioManager.getStreamVolume(AudioManager.STREAM_MUSIC) != targetStep) {
+            audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetStep, 0)
+        }
+        val pct = (clamped * 100).roundToInt()
         gestureIndicatorText = "Ses: %$pct"
+    }
+
+    fun stepVolume(deltaStep: Int) {
+        val currentStep = (smoothVolumeLevel * maxVolume).roundToInt()
+        val nextStep = (currentStep + deltaStep).coerceIn(0, maxVolume)
+        setSmoothVolume(nextStep.toFloat() / maxVolume.toFloat())
     }
 
     fun changeBrightness(delta: Float) {
@@ -215,8 +375,9 @@ fun IsikTvApp() {
 
     suspend fun loadM3uFromUrl(urlStr: String, showToast: Boolean = true) {
         if (urlStr.isBlank()) {
-            channels = getDefaultChannels()
-            selectedIndex = 0
+            val def = getDefaultChannels()
+            updateChannelsList(def)
+            activeChannelId = def.first().id
             return
         }
         isLoading = true
@@ -226,12 +387,13 @@ fun IsikTvApp() {
             }
             val parsed = parseM3uContent(text)
             if (parsed.isNotEmpty()) {
-                channels = parsed
-                selectedIndex = 0
+                updateChannelsList(parsed)
+                activeChannelId = parsed.first().id
+                showOnlyFavorites = false
                 prefs.edit().putString("m3u_url", urlStr.trim()).apply()
                 savedM3uUrl = urlStr.trim()
                 if (showToast) {
-                    Toast.makeText(context, "${parsed.size} kanal yüklendi", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, "${parsed.size} kanal Türksat sırasıyla yüklendi", Toast.LENGTH_SHORT).show()
                 }
             } else if (showToast) {
                 Toast.makeText(context, "M3U içinde kanal bulunamadı", Toast.LENGTH_SHORT).show()
@@ -280,18 +442,12 @@ fun IsikTvApp() {
         }
     }
 
-    LaunchedEffect(Unit) {
-        if (savedM3uUrl.isNotBlank()) {
-            loadM3uFromUrl(savedM3uUrl, showToast = false)
-        }
-    }
-
     val exoPlayer = remember {
         ExoPlayer.Builder(context).build().apply {
             playWhenReady = true
             addListener(object : Player.Listener {
                 override fun onPlayerError(error: PlaybackException) {
-                    streamStatusText = "Yayın açılmadı (Link değişmiş olabilir - Harici oynatıcı veya M3U deneyin)"
+                    streamStatusText = "Yayın açılmadı (Harici oynatıcı veya M3U deneyin)"
                 }
 
                 override fun onPlaybackStateChanged(playbackState: Int) {
@@ -305,10 +461,21 @@ fun IsikTvApp() {
         }
     }
 
-    LaunchedEffect(selectedIndex, channels) {
-        if (channels.isNotEmpty() && selectedIndex in channels.indices) {
+    fun exitApplication() {
+        try {
+            exoPlayer.stop()
+            exoPlayer.release()
+        } catch (_: Exception) {
+        }
+        activity?.finishAffinity()
+    }
+
+    val currentChannel = displayedChannels.getOrNull(selectedIndex)
+
+    LaunchedEffect(currentChannel?.id, currentChannel?.streamUrl) {
+        if (currentChannel != null) {
             streamStatusText = "Bağlanıyor..."
-            val mediaItem = MediaItem.fromUri(channels[selectedIndex].streamUrl)
+            val mediaItem = MediaItem.fromUri(currentChannel.streamUrl)
             exoPlayer.setMediaItem(mediaItem)
             exoPlayer.prepare()
             exoPlayer.playWhenReady = true
@@ -322,17 +489,13 @@ fun IsikTvApp() {
 
     BackHandler(enabled = true) {
         when {
+            editingChannel != null -> editingChannel = null
             activeDialog != null -> activeDialog = null
             isChannelDrawerOpen -> isChannelDrawerOpen = false
             isControlsVisible -> isControlsVisible = false
-            else -> {
-                isChannelDrawerOpen = true
-                isControlsVisible = true
-            }
+            else -> activeDialog = "exit_confirm"
         }
     }
-
-    val currentChannel = channels.getOrNull(selectedIndex)
 
     Box(
         modifier = Modifier
@@ -354,12 +517,16 @@ fun IsikTvApp() {
                             } else false
                         }
                         KeyEvent.KEYCODE_CHANNEL_UP -> {
-                            if (channels.isNotEmpty()) selectedIndex = (selectedIndex + 1) % channels.size
+                            if (displayedChannels.isNotEmpty()) {
+                                val nextIdx = (selectedIndex + 1) % displayedChannels.size
+                                activeChannelId = displayedChannels[nextIdx].id
+                            }
                             true
                         }
                         KeyEvent.KEYCODE_CHANNEL_DOWN -> {
-                            if (channels.isNotEmpty()) {
-                                selectedIndex = if (selectedIndex - 1 < 0) channels.size - 1 else selectedIndex - 1
+                            if (displayedChannels.isNotEmpty()) {
+                                val prevIdx = if (selectedIndex - 1 < 0) displayedChannels.size - 1 else selectedIndex - 1
+                                activeChannelId = displayedChannels[prevIdx].id
                             }
                             true
                         }
@@ -379,8 +546,7 @@ fun IsikTvApp() {
                         if (isLeftSide) {
                             changeBrightness(-dragAmount.y / 800f)
                         } else {
-                            if (dragAmount.y < -25f) changeVolume(1)
-                            else if (dragAmount.y > 25f) changeVolume(-1)
+                            setSmoothVolume(smoothVolumeLevel + (-dragAmount.y / 800f))
                         }
                     }
                 }
@@ -390,6 +556,7 @@ fun IsikTvApp() {
                 if (!isControlsVisible) isChannelDrawerOpen = false
             }
     ) {
+        // Video Oynatıcı
         AndroidView(
             factory = { ctx ->
                 PlayerView(ctx).apply {
@@ -400,6 +567,7 @@ fun IsikTvApp() {
             modifier = Modifier.fillMaxSize()
         )
 
+        // Ses / Parlaklık Kaydırma Göstergesi
         if (gestureIndicatorText != null) {
             Box(
                 modifier = Modifier
@@ -416,13 +584,14 @@ fun IsikTvApp() {
             }
         }
 
+        // Üst Bilgi ve Kontrol Çubuğu
         if (isControlsVisible) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .align(Alignment.TopCenter)
                     .background(Color(0xCC0A0A0A))
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -433,30 +602,40 @@ fun IsikTvApp() {
                     IconButton(onClick = { isChannelDrawerOpen = !isChannelDrawerOpen }) {
                         Icon(Icons.Default.List, contentDescription = "Kanal Listesi", tint = Color.White)
                     }
-                    Spacer(modifier = Modifier.width(8.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
                     Column {
                         Text(
                             text = currentChannel?.name ?: "IŞIK TV",
                             color = Color.White,
-                            fontSize = 17.sp,
+                            fontSize = 16.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1
                         )
                         Text(
                             text = "${currentChannel?.group ?: "Ulusal"} • $streamStatusText • v${BuildConfig.VERSION_NAME}",
                             color = Color(0xFFAAAAAA),
-                            fontSize = 12.sp,
+                            fontSize = 11.sp,
                             maxLines = 1
                         )
                     }
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    IconButton(
-                        onClick = { currentChannel?.let { openInExternalPlayer(it) } }
-                    ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    // Favori Yıldızı
+                    if (currentChannel != null) {
+                        IconButton(onClick = { toggleFavorite(currentChannel.id) }) {
+                            Icon(
+                                imageVector = if (currentChannel.isFavorite) Icons.Filled.Star else Icons.Outlined.StarOutline,
+                                contentDescription = "Favori",
+                                tint = if (currentChannel.isFavorite) Color(0xFFFFD54F) else Color.White
+                            )
+                        }
+                    }
+                    // Harici Oynatıcı
+                    IconButton(onClick = { currentChannel?.let { openInExternalPlayer(it) } }) {
                         Icon(Icons.Default.OpenInNew, contentDescription = "Harici Oynatıcı", tint = Color.White)
                     }
+                    // Ekran Döndür
                     IconButton(
                         onClick = {
                             val nextMode = when (orientationMode) {
@@ -475,14 +654,18 @@ fun IsikTvApp() {
                     ) {
                         Icon(Icons.Default.ScreenRotation, contentDescription = "Ekran Döndür", tint = Color.White)
                     }
-                    IconButton(
-                        onClick = { activeDialog = "menu" }
-                    ) {
-                        Icon(Icons.Default.Settings, contentDescription = "Menü ve Ayarlar", tint = Color.White)
+                    // Menü
+                    IconButton(onClick = { activeDialog = "menu" }) {
+                        Icon(Icons.Default.Settings, contentDescription = "Menü", tint = Color.White)
+                    }
+                    // Uygulamadan Çıkış Butonu
+                    IconButton(onClick = { activeDialog = "exit_confirm" }) {
+                        Icon(Icons.Default.PowerSettingsNew, contentDescription = "Çıkış", tint = Color(0xFFFF5252))
                     }
                 }
             }
 
+            // Alt Oynatma Kontrolleri
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -496,14 +679,15 @@ fun IsikTvApp() {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(onClick = {
-                        if (channels.isNotEmpty()) {
-                            selectedIndex = if (selectedIndex - 1 < 0) channels.size - 1 else selectedIndex - 1
+                        if (displayedChannels.isNotEmpty()) {
+                            val prevIdx = if (selectedIndex - 1 < 0) displayedChannels.size - 1 else selectedIndex - 1
+                            activeChannelId = displayedChannels[prevIdx].id
                         }
                     }) {
                         Icon(Icons.Default.SkipPrevious, contentDescription = "Önceki Kanal", tint = Color.White)
                     }
 
-                    IconButton(onClick = { changeVolume(-1) }) {
+                    IconButton(onClick = { stepVolume(-1) }) {
                         Icon(Icons.Default.VolumeDown, contentDescription = "Ses Azalt", tint = Color.White)
                     }
 
@@ -528,7 +712,7 @@ fun IsikTvApp() {
                         )
                     }
 
-                    IconButton(onClick = { changeVolume(1) }) {
+                    IconButton(onClick = { stepVolume(1) }) {
                         Icon(Icons.Default.VolumeUp, contentDescription = "Ses Artır", tint = Color.White)
                     }
 
@@ -540,8 +724,9 @@ fun IsikTvApp() {
                     }
 
                     IconButton(onClick = {
-                        if (channels.isNotEmpty()) {
-                            selectedIndex = (selectedIndex + 1) % channels.size
+                        if (displayedChannels.isNotEmpty()) {
+                            val nextIdx = (selectedIndex + 1) % displayedChannels.size
+                            activeChannelId = displayedChannels[nextIdx].id
                         }
                     }) {
                         Icon(Icons.Default.SkipNext, contentDescription = "Sonraki Kanal", tint = Color.White)
@@ -550,33 +735,68 @@ fun IsikTvApp() {
             }
         }
 
+        // Sol Kanal Listesi Paneli
         if (isChannelDrawerOpen) {
             Column(
                 modifier = Modifier
                     .fillMaxHeight()
-                    .width(290.dp)
-                    .background(Color(0xEB0D0D0D))
-                    .padding(14.dp)
+                    .width(305.dp)
+                    .background(Color(0xEE0D0D0D))
+                    .padding(12.dp)
             ) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 10.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "IŞIK TV (${channels.size})",
+                        text = "IŞIK TV (${displayedChannels.size})",
                         color = Color.White,
-                        fontSize = 18.sp,
+                        fontSize = 17.sp,
                         fontWeight = FontWeight.Bold
                     )
-                    TextButton(onClick = {
-                        inputUrl = savedM3uUrl
-                        activeDialog = "m3u"
-                    }) {
-                        Text("+ M3U", color = Color(0xFFE50914), fontWeight = FontWeight.Bold)
+                    Row {
+                        IconButton(
+                            onClick = { activeDialog = "edit_channels" },
+                            modifier = Modifier.size(34.dp)
+                        ) {
+                            Icon(Icons.Default.Edit, contentDescription = "Kanalları Düzenle", tint = Color.LightGray, modifier = Modifier.size(18.dp))
+                        }
+                        TextButton(onClick = {
+                            inputUrl = savedM3uUrl
+                            activeDialog = "m3u"
+                        }) {
+                            Text("+ M3U", color = Color(0xFFE50914), fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        }
                     }
+                }
+
+                // Tümü / Favoriler Sekmeleri
+                val favCount = remember(channels) { channels.count { it.isFavorite } }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilterChipButton(
+                        label = "Tümü (${channels.size})",
+                        selected = !showOnlyFavorites,
+                        onClick = { showOnlyFavorites = false },
+                        modifier = Modifier.weight(1f)
+                    )
+                    FilterChipButton(
+                        label = "Favoriler ($favCount)",
+                        selected = showOnlyFavorites,
+                        onClick = {
+                            if (favCount == 0) {
+                                Toast.makeText(context, "Önce kanal yanındaki yıldıza basıp favori ekleyin", Toast.LENGTH_SHORT).show()
+                            } else {
+                                showOnlyFavorites = true
+                            }
+                        },
+                        modifier = Modifier.weight(1f)
+                    )
                 }
 
                 if (isLoading) {
@@ -587,9 +807,9 @@ fun IsikTvApp() {
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    itemsIndexed(channels) { index, channel ->
+                    itemsIndexed(displayedChannels) { index, channel ->
                         var isFocused by remember { mutableStateOf(false) }
-                        val isSelected = index == selectedIndex
+                        val isSelected = channel.id == activeChannelId
 
                         Box(
                             modifier = Modifier
@@ -609,27 +829,39 @@ fun IsikTvApp() {
                                     color = Color.White,
                                     shape = RoundedCornerShape(8.dp)
                                 )
-                                .clickable { selectedIndex = index }
-                                .padding(horizontal = 12.dp, vertical = 10.dp)
+                                .clickable { activeChannelId = channel.id }
+                                .padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp)
                         ) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    text = "${index + 1}. ${channel.name}",
-                                    color = Color.White,
-                                    fontSize = 14.sp,
-                                    fontWeight = if (isSelected || isFocused) FontWeight.Bold else FontWeight.Normal,
-                                    maxLines = 1,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Text(
-                                    text = channel.group,
-                                    color = Color.Gray,
-                                    fontSize = 11.sp
-                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "${index + 1}. ${channel.name}",
+                                        color = Color.White,
+                                        fontSize = 14.sp,
+                                        fontWeight = if (isSelected || isFocused) FontWeight.Bold else FontWeight.Normal,
+                                        maxLines = 1
+                                    )
+                                    Text(
+                                        text = channel.group,
+                                        color = Color.Gray,
+                                        fontSize = 10.sp
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { toggleFavorite(channel.id) },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (channel.isFavorite) Icons.Filled.Star else Icons.Outlined.StarOutline,
+                                        contentDescription = "Favoriye Ekle",
+                                        tint = if (channel.isFavorite) Color(0xFFFFD54F) else Color.Gray,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -637,6 +869,7 @@ fun IsikTvApp() {
             }
         }
 
+        // MENÜ SAYFASI
         if (activeDialog == "menu") {
             AlertDialog(
                 onDismissRequest = { activeDialog = null },
@@ -647,6 +880,9 @@ fun IsikTvApp() {
                         MenuRowButton("M3U Oynatma Listesi Ekle / Düzenle") {
                             inputUrl = savedM3uUrl
                             activeDialog = "m3u"
+                        }
+                        MenuRowButton("Kanal Listesini Düzenle (Sırala / Ad Değiştir / Sil)") {
+                            activeDialog = "edit_channels"
                         }
                         MenuRowButton("Harici Oynatıcıda Aç (VLC / MX)") {
                             activeDialog = null
@@ -661,6 +897,9 @@ fun IsikTvApp() {
                         MenuRowButton("Hakkında & Sürüm Bilgisi") {
                             activeDialog = "about"
                         }
+                        MenuRowButton("Uygulamadan Çıkış Yap", isDanger = true) {
+                            exitApplication()
+                        }
                     }
                 },
                 confirmButton = {
@@ -671,6 +910,185 @@ fun IsikTvApp() {
             )
         }
 
+        // KANAL DÜZENLEME SAYFASI
+        if (activeDialog == "edit_channels") {
+            AlertDialog(
+                onDismissRequest = { activeDialog = null },
+                containerColor = Color(0xFF181818),
+                title = {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("Kanal Düzenleme", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                        TextButton(onClick = {
+                            val sorted = sortByTurksat(channels)
+                            updateChannelsList(sorted)
+                            Toast.makeText(context, "Türksat sırasına göre dizildi", Toast.LENGTH_SHORT).show()
+                        }) {
+                            Text("Türksat Sırala", color = Color(0xFF64B5F6), fontSize = 12.sp)
+                        }
+                    }
+                },
+                text = {
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.height(340.dp)
+                    ) {
+                        itemsIndexed(channels) { idx, ch ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(Color(0xFF242424), RoundedCornerShape(8.dp))
+                                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "${idx + 1}. ${ch.name}",
+                                    color = Color.White,
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Row {
+                                    // Yukarı Taşı
+                                    IconButton(
+                                        onClick = {
+                                            if (idx > 0) {
+                                                val mutable = channels.toMutableList()
+                                                val item = mutable.removeAt(idx)
+                                                mutable.add(idx - 1, item)
+                                                updateChannelsList(mutable)
+                                            }
+                                        },
+                                        modifier = Modifier.size(30.dp)
+                                    ) {
+                                        Icon(Icons.Default.KeyboardArrowUp, contentDescription = "Yukarı", tint = Color.White)
+                                    }
+                                    // Aşağı Taşı
+                                    IconButton(
+                                        onClick = {
+                                            if (idx < channels.lastIndex) {
+                                                val mutable = channels.toMutableList()
+                                                val item = mutable.removeAt(idx)
+                                                mutable.add(idx + 1, item)
+                                                updateChannelsList(mutable)
+                                            }
+                                        },
+                                        modifier = Modifier.size(30.dp)
+                                    ) {
+                                        Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Aşağı", tint = Color.White)
+                                    }
+                                    // Adını Düzenle
+                                    IconButton(
+                                        onClick = {
+                                            editingChannel = ch
+                                            editingNameInput = ch.name
+                                        },
+                                        modifier = Modifier.size(30.dp)
+                                    ) {
+                                        Icon(Icons.Default.Edit, contentDescription = "Ad Değiştir", tint = Color(0xFFFFD54F), modifier = Modifier.size(16.dp))
+                                    }
+                                    // Sil
+                                    IconButton(
+                                        onClick = {
+                                            if (channels.size > 1) {
+                                                val mutable = channels.toMutableList()
+                                                mutable.removeAt(idx)
+                                                updateChannelsList(mutable)
+                                            }
+                                        },
+                                        modifier = Modifier.size(30.dp)
+                                    ) {
+                                        Icon(Icons.Default.Delete, contentDescription = "Sil", tint = Color(0xFFFF5252), modifier = Modifier.size(16.dp))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { activeDialog = "menu" }) {
+                        Text("Tamam", color = Color(0xFFE50914), fontWeight = FontWeight.Bold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = {
+                        val def = getDefaultChannels()
+                        updateChannelsList(def)
+                        Toast.makeText(context, "Varsayılan Türksat listesine sıfırlandı", Toast.LENGTH_SHORT).show()
+                    }) {
+                        Text("Varsayılana Sıfırla", color = Color.LightGray, fontSize = 12.sp)
+                    }
+                }
+            )
+        }
+
+        // TEK KANAL ADI DÜZENLEME PENCERESİ
+        if (editingChannel != null) {
+            AlertDialog(
+                onDismissRequest = { editingChannel = null },
+                containerColor = Color(0xFF202020),
+                title = { Text("Kanal Adını Düzenle", color = Color.White) },
+                text = {
+                    OutlinedTextField(
+                        value = editingNameInput,
+                        onValueChange = { editingNameInput = it },
+                        singleLine = true,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White,
+                            focusedBorderColor = Color(0xFFE50914),
+                            unfocusedBorderColor = Color.Gray
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        val target = editingChannel
+                        if (target != null && editingNameInput.isNotBlank()) {
+                            val updated = channels.map {
+                                if (it.id == target.id) it.copy(name = editingNameInput.trim()) else it
+                            }
+                            updateChannelsList(updated)
+                        }
+                        editingChannel = null
+                    }) {
+                        Text("Kaydet", color = Color(0xFFE50914), fontWeight = FontWeight.Bold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { editingChannel = null }) {
+                        Text("İptal", color = Color.LightGray)
+                    }
+                }
+            )
+        }
+
+        // ÇIKIŞ ONAY PENCERESİ
+        if (activeDialog == "exit_confirm") {
+            AlertDialog(
+                onDismissRequest = { activeDialog = null },
+                containerColor = Color(0xFF181818),
+                title = { Text("Uygulamadan Çıkış", color = Color.White, fontWeight = FontWeight.Bold) },
+                text = { Text("IŞIK TV uygulamasını kapatmak istiyor musunuz?", color = Color.LightGray) },
+                confirmButton = {
+                    TextButton(onClick = { exitApplication() }) {
+                        Text("Evet, Çıkış Yap", color = Color(0xFFE50914), fontWeight = FontWeight.Bold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { activeDialog = null }) {
+                        Text("İptal", color = Color.LightGray)
+                    }
+                }
+            )
+        }
+
+        // AYARLAR & OTOMATİK GÜNCELLEME SAYFASI
         if (activeDialog == "settings") {
             AlertDialog(
                 onDismissRequest = { activeDialog = null },
@@ -737,6 +1155,7 @@ fun IsikTvApp() {
             )
         }
 
+        // HAKKINDA SAYFASI
         if (activeDialog == "about") {
             AlertDialog(
                 onDismissRequest = { activeDialog = null },
@@ -762,6 +1181,7 @@ fun IsikTvApp() {
             )
         }
 
+        // CHANGELOG SAYFASI
         if (activeDialog == "changelog") {
             AlertDialog(
                 onDismissRequest = { activeDialog = null },
@@ -772,23 +1192,20 @@ fun IsikTvApp() {
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.verticalScroll(rememberScrollState())
                     ) {
-                        Text("v1.1 (Güncel)", color = Color(0xFFE50914), fontWeight = FontWeight.Bold)
+                        Text("v1.2 (Güncel)", color = Color(0xFFE50914), fontWeight = FontWeight.Bold)
                         Text(
-                            "• Özel IŞIK TV uygulama ikonu ve Google TV banner'ı eklendi\n" +
-                            "• 37 ulusal, haber, spor, belgesel ve çocuk kanalı eklendi\n" +
-                            "• Oynatıcı kontrolleri eklendi (Ses +/-, Parlaklık, Önceki/Sonraki Kanal, Duraklat/Oynat)\n" +
-                            "• Ekranda yukarı/aşağı kaydırma ile ses ve parlaklık ayarı eklendi\n" +
-                            "• Menü, Ayarlar, Hakkında ve Changelog sayfaları eklendi\n" +
-                            "• Harici oynatıcı (VLC / MX Player) desteği eklendi\n" +
-                            "• Yatay / Dikey / Otomatik ekran döndürme desteği eklendi\n" +
-                            "• GitHub üzerinden otomatik güncelleme kontrolü eklendi",
+                            "• Ses kaydırma hassasiyeti düzeltildi (parlaklık gibi akıcı hale getirildi)\n" +
+                            "• Standart Türksat kanal sıralaması eklendi (M3U yüklemelerinde de otomatik uygulanır)\n" +
+                            "• Favori kanallar (yıldızlama ve Favoriler filtresi) eklendi\n" +
+                            "• Kanal düzenleme ekranı eklendi (yukarı/aşağı taşıma, ad değiştirme, silme)\n" +
+                            "• Uygulamadan çıkış butonu eklendi",
                             color = Color.LightGray,
                             fontSize = 13.sp
                         )
                         HorizontalDivider(color = Color.DarkGray)
-                        Text("v1.0", color = Color.White, fontWeight = FontWeight.Bold)
+                        Text("v1.1", color = Color.White, fontWeight = FontWeight.Bold)
                         Text(
-                            "• İlk sürüm: Temel M3U/M3U8 oynatıcı ve TRT kanal listesi.",
+                            "• Özel logo, 37 ulusal kanal, Menü, Ayarlar, Harici Oynatıcı, Ekran Döndürme ve Güncelleme kontrolü.",
                             color = Color.Gray,
                             fontSize = 13.sp
                         )
@@ -802,6 +1219,7 @@ fun IsikTvApp() {
             )
         }
 
+        // M3U URL EKLEME SAYFASI
         if (activeDialog == "m3u") {
             AlertDialog(
                 onDismissRequest = { activeDialog = null },
@@ -810,7 +1228,7 @@ fun IsikTvApp() {
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            text = "Kendi M3U linkinizi yapıştırın veya alttan hazır Türkiye listesini tek tıkla doldurun:",
+                            text = "M3U linkini yapıştırın; kanallar otomatik Türksat sırasıyla dizilir:",
                             color = Color(0xFFCCCCCC),
                             fontSize = 13.sp
                         )
@@ -843,8 +1261,9 @@ fun IsikTvApp() {
                             if (inputUrl.isBlank()) {
                                 prefs.edit().remove("m3u_url").apply()
                                 savedM3uUrl = ""
-                                channels = getDefaultChannels()
-                                selectedIndex = 0
+                                val def = getDefaultChannels()
+                                updateChannelsList(def)
+                                activeChannelId = def.first().id
                             } else {
                                 scope.launch { loadM3uFromUrl(inputUrl) }
                             }
@@ -864,7 +1283,33 @@ fun IsikTvApp() {
 }
 
 @Composable
-fun MenuRowButton(title: String, onClick: () -> Unit) {
+fun FilterChipButton(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .background(
+                color = if (selected) Color(0xFFE50914) else Color(0xFF242424),
+                shape = RoundedCornerShape(6.dp)
+            )
+            .clickable { onClick() }
+            .padding(vertical = 6.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = label,
+            color = Color.White,
+            fontSize = 12.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal
+        )
+    }
+}
+
+@Composable
+fun MenuRowButton(title: String, isDanger: Boolean = false, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     Box(
         modifier = Modifier
@@ -872,7 +1317,11 @@ fun MenuRowButton(title: String, onClick: () -> Unit) {
             .onFocusChanged { focused = it.isFocused }
             .focusable()
             .background(
-                color = if (focused) Color(0xFFE50914) else Color(0xFF262626),
+                color = when {
+                    focused -> Color(0xFFE50914)
+                    isDanger -> Color(0xFF3A1518)
+                    else -> Color(0xFF262626)
+                },
                 shape = RoundedCornerShape(8.dp)
             )
             .border(
@@ -883,6 +1332,11 @@ fun MenuRowButton(title: String, onClick: () -> Unit) {
             .clickable { onClick() }
             .padding(horizontal = 14.dp, vertical = 12.dp)
     ) {
-        Text(text = title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        Text(
+            text = title,
+            color = if (isDanger && !focused) Color(0xFFFF8A80) else Color.White,
+            fontSize = 14.sp,
+            fontWeight = FontWeight.Medium
+        )
     }
 }
