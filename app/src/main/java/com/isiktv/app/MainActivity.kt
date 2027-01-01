@@ -73,9 +73,11 @@ data class M3uSource(
     val id: String,
     val title: String,
     val url: String,
-    val pin: String = "", // Boşsa şifresiz, 4 haneli rakamsa şifreli
+    val pin: String = "",
     val channels: List<TvChannel> = emptyList()
 )
+
+const val LIVE_TURKEY_M3U_URL = "https://iptv-org.github.io/iptv/countries/tr.m3u"
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -87,7 +89,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-// Gelişmiş Türksat Standart Sıralama Listesi
+// Türksat Standart Sıralama Listesi
 val TURKSAT_EXACT_ORDER = listOf(
     "trt 1", "trt1",
     "atv",
@@ -116,7 +118,6 @@ val TURKSAT_EXACT_ORDER = listOf(
     "bloomberg ht",
     "cnbc e", "cnbce",
     "ulke tv", "ülke tv",
-    "kanal 24",
     "tgrt haber",
     "benguturk", "bengütürk", "benguturk tv",
     "trt spor",
@@ -128,8 +129,6 @@ val TURKSAT_EXACT_ORDER = listOf(
     "gs tv", "gstv",
     "bjk tv", "bjktv",
     "trt belgesel",
-    "dmax",
-    "tlc",
     "yaban tv",
     "trt cocuk", "trt çocuk",
     "minika cocuk", "minika çocuk",
@@ -149,12 +148,18 @@ val TURKSAT_EXACT_ORDER = listOf(
     "trt eba"
 )
 
-fun normalizeChannelNameForSort(rawName: String): String {
-    var s = rawName.lowercase(Locale("tr", "TR"))
-    // Parantez (...) ve köşeli parantez [...] içindeki (1080p), (720p), [Not 24/7], [Geo-blocked] etiketlerini sil
+// Görünen kanal adından (1080p), [Geo-blocked], [Not 24/7] gibi etiketleri temizle
+fun cleanDisplayChannelName(rawName: String): String {
+    var s = rawName
     s = s.replace(Regex("\\([^)]*\\)"), " ")
     s = s.replace(Regex("\\[[^\\]]*\\]"), " ")
-    // Türkçe karakterleri ve noktalama işaretlerini sadeleştir
+    s = s.replace(Regex("\\b(Turkiye|Türkiye)\\b", RegexOption.IGNORE_CASE), " ")
+    s = s.replace(Regex("\\s+"), " ").trim()
+    return s.ifBlank { rawName.trim() }
+}
+
+fun normalizeChannelNameForSort(rawName: String): String {
+    var s = cleanDisplayChannelName(rawName).lowercase(Locale("tr", "TR"))
     s = s.replace("ı", "i")
         .replace("İ", "i")
         .replace("ş", "s")
@@ -165,8 +170,7 @@ fun normalizeChannelNameForSort(rawName: String): String {
         .replace(".", " ")
         .replace("-", " ")
         .replace("_", " ")
-    // Sona eklenen HD, FHD, SD, TR, Turkiye kelimelerini temizle
-    s = s.replace(Regex("\\b(hd|fhd|uhd|4k|sd|tr|turkiye|turkey)\\b"), " ")
+    s = s.replace(Regex("\\b(hd|fhd|uhd|4k|sd|tr)\\b"), " ")
     return s.replace(Regex("\\s+"), " ").trim()
 }
 
@@ -191,76 +195,99 @@ fun sortByTurksat(list: List<TvChannel>): List<TvChannel> {
     )
 }
 
-fun getDefaultChannels(): List<TvChannel> = listOf(
-    TvChannel("def_1", "TRT 1", "https://tv-trt1.medya.trt.com.tr/master.m3u8", "Ulusal"),
-    TvChannel("def_2", "ATV", "https://trkvz-live.ercdn.net/atvhd/atvhd.m3u8", "Ulusal"),
-    TvChannel("def_3", "Show TV", "https://ciner-live.ercdn.net/showtv/showtv.m3u8", "Ulusal"),
-    TvChannel("def_4", "Star TV", "https://dogus-live.daioncdn.net/startv/startv.m3u8", "Ulusal"),
-    TvChannel("def_5", "Kanal D", "https://demiroren-live.daioncdn.net/kanald/kanald.m3u8", "Ulusal"),
-    TvChannel("def_6", "NOW TV", "https://uyum-live.ercdn.net/foxtv/foxtv.m3u8", "Ulusal"),
-    TvChannel("def_7", "TV8", "https://tv8-live.daioncdn.net/tv8/tv8.m3u8", "Ulusal"),
-    TvChannel("def_8", "TV8.5", "https://tv8-live.daioncdn.net/tv8bucuk/tv8bucuk.m3u8", "Ulusal"),
-    TvChannel("def_9", "Kanal 7", "https://kanal7-live.daioncdn.net/kanal7/kanal7.m3u8", "Ulusal"),
-    TvChannel("def_10", "Beyaz TV", "https://beyaztv-live.daioncdn.net/beyaztv/beyaztv.m3u8", "Ulusal"),
-    TvChannel("def_11", "360 TV", "https://turkmedya-live.ercdn.net/tv360/tv360.m3u8", "Ulusal"),
-    TvChannel("def_12", "Teve2", "https://demiroren-live.daioncdn.net/teve2/teve2.m3u8", "Ulusal"),
-    TvChannel("def_13", "TLC", "https://dogus-live.daioncdn.net/tlc/tlc.m3u8", "Ulusal"),
-    TvChannel("def_14", "DMAX", "https://dogus-live.daioncdn.net/dmax/dmax.m3u8", "Ulusal"),
-    TvChannel("def_15", "A2", "https://trkvz-live.ercdn.net/a2tv/a2tv.m3u8", "Ulusal"),
-    TvChannel("def_16", "TRT Haber", "https://tv-trthaber.medya.trt.com.tr/master.m3u8", "Haber"),
-    TvChannel("def_17", "Habertürk", "https://ciner-live.ercdn.net/haberturktv/haberturktv.m3u8", "Haber"),
-    TvChannel("def_18", "NTV", "https://dogus-live.daioncdn.net/ntv/ntv.m3u8", "Haber"),
-    TvChannel("def_19", "CNN Türk", "https://demiroren-live.daioncdn.net/cnnturk/cnnturk.m3u8", "Haber"),
-    TvChannel("def_20", "A Haber", "https://trkvz-live.ercdn.net/ahaberhd/ahaberhd.m3u8", "Haber"),
-    TvChannel("def_21", "Sözcü TV", "https://szctv-live.ercdn.net/szctv/szctv.m3u8", "Haber"),
-    TvChannel("def_22", "Halk TV", "https://halktv-live.daioncdn.net/halktv/halktv.m3u8", "Haber"),
-    TvChannel("def_23", "TV100", "https://tv100-live.daioncdn.net/tv100/tv100.m3u8", "Haber"),
-    TvChannel("def_24", "24 TV", "https://turkmedya-live.ercdn.net/tv24/tv24.m3u8", "Haber"),
-    TvChannel("def_25", "Bloomberg HT", "https://ciner-live.ercdn.net/bloomberght/bloomberght.m3u8", "Haber"),
-    TvChannel("def_26", "TRT Spor", "https://tv-trtspor1.medya.trt.com.tr/master.m3u8", "Spor"),
-    TvChannel("def_27", "TRT Spor Yıldız", "https://tv-trtspor2.medya.trt.com.tr/master.m3u8", "Spor"),
-    TvChannel("def_28", "A Spor", "https://trkvz-live.ercdn.net/asporhd/asporhd.m3u8", "Spor"),
-    TvChannel("def_29", "HT Spor", "https://ciner-live.ercdn.net/htspor/htspor.m3u8", "Spor"),
-    TvChannel("def_30", "Sports TV", "https://live.sportstv.com.tr/hls/low/sportstv_fhd/index.m3u8", "Spor"),
-    TvChannel("def_31", "TRT Belgesel", "https://tv-trtbelgesel.medya.trt.com.tr/master.m3u8", "Belgesel"),
-    TvChannel("def_32", "TRT Çocuk", "https://tv-trtcocuk.medya.trt.com.tr/master.m3u8", "Çocuk"),
-    TvChannel("def_33", "Minika Çocuk", "https://trkvz-live.ercdn.net/minikacocuk/minikacocuk.m3u8", "Çocuk"),
-    TvChannel("def_34", "TRT Müzik", "https://tv-trtmuzik.medya.trt.com.tr/master.m3u8", "Müzik"),
-    TvChannel("def_35", "Dream Türk", "https://demiroren-live.daioncdn.net/dreamturk/dreamturk.m3u8", "Müzik"),
-    TvChannel("def_36", "TRT Türk", "https://tv-trtturk.medya.trt.com.tr/master.m3u8", "Ulusal"),
-    TvChannel("def_37", "TRT Avaz", "https://tv-trtavaz.medya.trt.com.tr/master.m3u8", "Ulusal"),
-    TvChannel("def_38", "TRT Kurdi", "https://tv-trtkurdi.medya.trt.com.tr/master.m3u8", "Ulusal"),
-    TvChannel("def_39", "TRT World", "https://tv-trtworld.medya.trt.com.tr/master.m3u8", "Haber")
+// İnternet kesintisi veya sunucu erişim hatası için çift kademeli yerleşik yedek liste
+fun getFallbackChannels(): List<TvChannel> = listOf(
+    TvChannel("fb_1", "TRT 1", "https://tv-trt1.medya.trt.com.tr/master.m3u8", "Ulusal"),
+    TvChannel("fb_2", "ATV", "https://trkvz-live.ercdn.net/atvhd/atvhd.m3u8", "Ulusal"),
+    TvChannel("fb_3", "Show TV", "https://ciner-live.ercdn.net/showtv/showtv.m3u8", "Ulusal"),
+    TvChannel("fb_4", "Star TV", "https://dogus-live.daioncdn.net/startv/startv.m3u8", "Ulusal"),
+    TvChannel("fb_5", "Kanal D", "https://demiroren-live.daioncdn.net/kanald/kanald.m3u8", "Ulusal"),
+    TvChannel("fb_6", "NOW TV", "https://uyum-live.ercdn.net/foxtv/foxtv.m3u8", "Ulusal"),
+    TvChannel("fb_7", "TV8", "https://tv8-live.daioncdn.net/tv8/tv8.m3u8", "Ulusal"),
+    TvChannel("fb_8", "TV8.5", "https://tv8-live.daioncdn.net/tv8bucuk/tv8bucuk.m3u8", "Ulusal"),
+    TvChannel("fb_9", "Kanal 7", "https://kanal7-live.daioncdn.net/kanal7/kanal7.m3u8", "Ulusal"),
+    TvChannel("fb_10", "Beyaz TV", "https://beyaztv-live.daioncdn.net/beyaztv/beyaztv.m3u8", "Ulusal"),
+    TvChannel("fb_11", "360 TV", "https://turkmedya-live.ercdn.net/tv360/tv360.m3u8", "Ulusal"),
+    TvChannel("fb_12", "Teve2", "https://demiroren-live.daioncdn.net/teve2/teve2.m3u8", "Ulusal"),
+    TvChannel("fb_13", "TLC", "https://dogus-live.daioncdn.net/tlc/tlc.m3u8", "Ulusal"),
+    TvChannel("fb_14", "DMAX", "https://dogus-live.daioncdn.net/dmax/dmax.m3u8", "Ulusal"),
+    TvChannel("fb_15", "A2", "https://trkvz-live.ercdn.net/a2tv/a2tv.m3u8", "Ulusal"),
+    TvChannel("fb_16", "TRT Haber", "https://tv-trthaber.medya.trt.com.tr/master.m3u8", "Haber"),
+    TvChannel("fb_17", "Habertürk", "https://ciner-live.ercdn.net/haberturktv/haberturktv.m3u8", "Haber"),
+    TvChannel("fb_18", "NTV", "https://dogus-live.daioncdn.net/ntv/ntv.m3u8", "Haber"),
+    TvChannel("fb_19", "CNN Türk", "https://demiroren-live.daioncdn.net/cnnturk/cnnturk.m3u8", "Haber"),
+    TvChannel("fb_20", "A Haber", "https://trkvz-live.ercdn.net/ahaberhd/ahaberhd.m3u8", "Haber"),
+    TvChannel("fb_21", "Sözcü TV", "https://szctv-live.ercdn.net/szctv/szctv.m3u8", "Haber"),
+    TvChannel("fb_22", "Halk TV", "https://halktv-live.daioncdn.net/halktv/halktv.m3u8", "Haber"),
+    TvChannel("fb_23", "TV100", "https://tv100-live.daioncdn.net/tv100/tv100.m3u8", "Haber"),
+    TvChannel("fb_24", "24 TV", "https://turkmedya-live.ercdn.net/tv24/tv24.m3u8", "Haber"),
+    TvChannel("fb_25", "Bloomberg HT", "https://ciner-live.ercdn.net/bloomberght/bloomberght.m3u8", "Haber"),
+    TvChannel("fb_26", "TRT Spor", "https://tv-trtspor1.medya.trt.com.tr/master.m3u8", "Spor"),
+    TvChannel("fb_27", "TRT Spor Yıldız", "https://tv-trtspor2.medya.trt.com.tr/master.m3u8", "Spor"),
+    TvChannel("fb_28", "A Spor", "https://trkvz-live.ercdn.net/asporhd/asporhd.m3u8", "Spor"),
+    TvChannel("fb_29", "HT Spor", "https://ciner-live.ercdn.net/htspor/htspor.m3u8", "Spor"),
+    TvChannel("fb_30", "Sports TV", "https://live.sportstv.com.tr/hls/low/sportstv_fhd/index.m3u8", "Spor"),
+    TvChannel("fb_31", "TRT Belgesel", "https://tv-trtbelgesel.medya.trt.com.tr/master.m3u8", "Belgesel"),
+    TvChannel("fb_32", "TRT Çocuk", "https://tv-trtcocuk.medya.trt.com.tr/master.m3u8", "Çocuk"),
+    TvChannel("fb_33", "Minika Çocuk", "https://trkvz-live.ercdn.net/minikacocuk/minikacocuk.m3u8", "Çocuk"),
+    TvChannel("fb_34", "TRT Müzik", "https://tv-trtmuzik.medya.trt.com.tr/master.m3u8", "Müzik"),
+    TvChannel("fb_35", "Dream Türk", "https://demiroren-live.daioncdn.net/dreamturk/dreamturk.m3u8", "Müzik"),
+    TvChannel("fb_36", "TRT Türk", "https://tv-trtturk.medya.trt.com.tr/master.m3u8", "Ulusal"),
+    TvChannel("fb_37", "TRT Avaz", "https://tv-trtavaz.medya.trt.com.tr/master.m3u8", "Ulusal"),
+    TvChannel("fb_38", "TRT Kurdi", "https://tv-trtkurdi.medya.trt.com.tr/master.m3u8", "Ulusal"),
+    TvChannel("fb_39", "TRT World", "https://tv-trtworld.medya.trt.com.tr/master.m3u8", "Haber")
 )
 
-fun parseM3uContent(content: String, prefixId: String): List<TvChannel> {
+fun translateGroupName(rawGroup: String): String {
+    val g = rawGroup.trim().lowercase(Locale.ENGLISH)
+    return when {
+        g.contains("news") -> "Haber"
+        g.contains("sport") -> "Spor"
+        g.contains("kid") || g.contains("anim") -> "Çocuk"
+        g.contains("music") -> "Müzik"
+        g.contains("doc") -> "Belgesel"
+        g.contains("movie") || g.contains("cinema") -> "Sinema"
+        g.contains("entertain") || g.contains("general") || g == "undefined" || g.isBlank() -> "Ulusal"
+        else -> rawGroup.split(";").firstOrNull()?.ifBlank { "Ulusal" } ?: "Ulusal"
+    }
+}
+
+fun parseM3uContent(content: String, prefixId: String, existingFavorites: Set<String> = emptySet()): List<TvChannel> {
     val result = mutableListOf<TvChannel>()
+    val seenNames = mutableSetOf<String>()
     val lines = content.lines()
     var currentName: String? = null
-    var currentGroup = "Genel"
+    var currentGroup = "Ulusal"
 
     for (rawLine in lines) {
         val line = rawLine.trim()
         if (line.isEmpty()) continue
         if (line.startsWith("#EXTINF:")) {
             val commaIndex = line.lastIndexOf(',')
-            currentName = if (commaIndex != -1 && commaIndex < line.length - 1) {
+            val rawTitle = if (commaIndex != -1 && commaIndex < line.length - 1) {
                 line.substring(commaIndex + 1).trim()
             } else {
                 "Kanal ${result.size + 1}"
             }
+            currentName = cleanDisplayChannelName(rawTitle)
             val groupMatch = Regex("group-title=\"([^\"]*)\"").find(line)
-            currentGroup = groupMatch?.groupValues?.get(1)?.ifBlank { "Genel" } ?: "Genel"
+            currentGroup = translateGroupName(groupMatch?.groupValues?.get(1) ?: "Ulusal")
         } else if (!line.startsWith("#") && (line.startsWith("http://") || line.startsWith("https://"))) {
-            val name = currentName ?: "Kanal ${result.size + 1}"
-            result.add(
-                TvChannel(
-                    id = "${prefixId}_${result.size}_${name.hashCode()}",
-                    name = name,
-                    streamUrl = line,
-                    group = currentGroup
+            val cleanName = currentName ?: "Kanal ${result.size + 1}"
+            val normKey = normalizeChannelNameForSort(cleanName)
+            // Aynı kanalın mükerrer düşük çözünürlüklü kopyalarını önle, ilk temiz kaydı al
+            if (normKey.isNotEmpty() && !seenNames.contains(normKey)) {
+                seenNames.add(normKey)
+                result.add(
+                    TvChannel(
+                        id = "${prefixId}_${normKey.hashCode()}",
+                        name = cleanName,
+                        streamUrl = line,
+                        group = currentGroup,
+                        isFavorite = existingFavorites.contains(normKey)
+                    )
                 )
-            )
+            }
             currentName = null
         }
     }
@@ -288,19 +315,19 @@ fun saveSourcesToPrefs(prefs: android.content.SharedPreferences, sources: List<M
         obj.put("channels", chArr)
         arr.put(obj)
     }
-    prefs.edit().putString("m3u_sources_v13", arr.toString()).apply()
+    prefs.edit().putString("m3u_sources_v14", arr.toString()).apply()
 }
 
 fun loadSourcesFromPrefs(prefs: android.content.SharedPreferences): List<M3uSource> {
-    val raw = prefs.getString("m3u_sources_v13", null)
+    val raw = prefs.getString("m3u_sources_v14", null)
     if (raw == null) {
         return listOf(
             M3uSource(
                 id = "src_default",
-                title = "Varsayılan Türksat",
-                url = "",
+                title = "Türkiye (Güncel)",
+                url = LIVE_TURKEY_M3U_URL,
                 pin = "",
-                channels = getDefaultChannels()
+                channels = getFallbackChannels()
             )
         )
     }
@@ -334,10 +361,10 @@ fun loadSourcesFromPrefs(prefs: android.content.SharedPreferences): List<M3uSour
             )
         }
         if (out.isEmpty()) {
-            listOf(M3uSource("src_default", "Varsayılan Türksat", "", "", getDefaultChannels()))
+            listOf(M3uSource("src_default", "Türkiye (Güncel)", LIVE_TURKEY_M3U_URL, "", getFallbackChannels()))
         } else out
     } catch (e: Exception) {
-        listOf(M3uSource("src_default", "Varsayılan Türksat", "", "", getDefaultChannels()))
+        listOf(M3uSource("src_default", "Türkiye (Güncel)", LIVE_TURKEY_M3U_URL, "", getFallbackChannels()))
     }
 }
 
@@ -350,9 +377,22 @@ fun IsikTvApp() {
     val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
 
     var sources by remember { mutableStateOf(loadSourcesFromPrefs(prefs)) }
-    var activeSourceId by remember { mutableStateOf(sources.firstOrNull()?.id ?: "src_default") }
+    var startupSourceId by remember { mutableStateOf(prefs.getString("startup_source_id", "src_default") ?: "src_default") }
+    var activeSourceId by remember {
+        val savedStartup = prefs.getString("startup_source_id", "src_default") ?: "src_default"
+        val loaded = loadSourcesFromPrefs(prefs)
+        val validId = if (loaded.any { it.id == savedStartup }) savedStartup else loaded.first().id
+        mutableStateOf(validId)
+    }
     var unlockedSourceIds by remember { mutableStateOf(setOf<String>()) }
     var showOnlyFavorites by remember { mutableStateOf(false) }
+    var syncStatusBadge by remember { mutableStateOf("Canlı Liste") }
+
+    // Uygulama Güncelleme Uyarısı State'leri
+    var availableUpdateVersion by remember { mutableStateOf<String?>(null) }
+    var availableUpdateUrl by remember { mutableStateOf<String?>(null) }
+    var availableUpdateNotes by remember { mutableStateOf("") }
+    var showUpdatePopup by remember { mutableStateOf(false) }
 
     val activeSource = remember(sources, activeSourceId) {
         sources.find { it.id == activeSourceId } ?: sources.first()
@@ -392,24 +432,20 @@ fun IsikTvApp() {
     var isControlsVisible by remember { mutableStateOf(true) }
     var activeDialog by remember { mutableStateOf<String?>(null) }
 
-    // Çoklu M3U Ekleme State'leri
     var newM3uTitle by remember { mutableStateOf("") }
     var newM3uUrl by remember { mutableStateOf("") }
     var newM3uPin by remember { mutableStateOf("") }
     var isLoadingM3u by remember { mutableStateOf(false) }
 
-    // PIN Kilidi Açma Penceresi
     var pendingUnlockSource by remember { mutableStateOf<M3uSource?>(null) }
     var pinEntryInput by remember { mutableStateOf("") }
 
-    // Kanal Düzenleme
     var editingChannel by remember { mutableStateOf<TvChannel?>(null) }
     var editingNameInput by remember { mutableStateOf("") }
 
     var isPlaying by remember { mutableStateOf(true) }
     var streamStatusText by remember { mutableStateOf("Canlı") }
 
-    // Pürüzsüz Ses & Parlaklık
     val maxVolume = remember { audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC).coerceAtLeast(1) }
     var smoothVolumeLevel by remember {
         mutableFloatStateOf(audioManager.getStreamVolume(AudioManager.STREAM_MUSIC).toFloat() / maxVolume.toFloat())
@@ -418,7 +454,7 @@ fun IsikTvApp() {
     var gestureIndicatorText by remember { mutableStateOf<String?>(null) }
     var orientationMode by remember { mutableStateOf(prefs.getString("orientation", "auto") ?: "auto") }
 
-    var updateStatus by remember { mutableStateOf("Sürüm kontrol edilmedi") }
+    var updateStatus by remember { mutableStateOf("Sürüm kontrol ediliyor...") }
     var latestReleaseUrl by remember { mutableStateOf<String?>(null) }
 
     fun updateSources(newSources: List<M3uSource>) {
@@ -431,6 +467,11 @@ fun IsikTvApp() {
             if (it.id == activeSource.id) it.copy(channels = newChannels) else it
         }
         updateSources(updated)
+    }
+
+    fun setStartupSource(sourceId: String) {
+        startupSourceId = sourceId
+        prefs.edit().putString("startup_source_id", sourceId).apply()
     }
 
     fun toggleFavorite(channelId: String) {
@@ -453,8 +494,122 @@ fun IsikTvApp() {
         }
     }
 
+    // 1. Kendi Kendini Güncelleyen "Türkiye (Güncel)" + Çift Kademeli Yedekleme
+    suspend fun syncDefaultTurkeySource(silent: Boolean = true) {
+        val defSrc = sources.find { it.id == "src_default" } ?: return
+        val targetUrl = defSrc.url.ifBlank { LIVE_TURKEY_M3U_URL }
+        if (!silent) isLoadingM3u = true
+        syncStatusBadge = "Güncelleniyor..."
+        try {
+            val text = withContext(Dispatchers.IO) {
+                val conn = URL(targetUrl).openConnection() as HttpURLConnection
+                conn.connectTimeout = 8000
+                conn.readTimeout = 8000
+                conn.inputStream.bufferedReader(Charsets.UTF_8).readText()
+            }
+            val existingFavs = defSrc.channels.filter { it.isFavorite }
+                .map { normalizeChannelNameForSort(it.name) }
+                .toSet()
+            val freshChannels = parseM3uContent(text, "src_default", existingFavs)
+            if (freshChannels.isNotEmpty()) {
+                val updated = sources.map {
+                    if (it.id == "src_default") it.copy(channels = freshChannels) else it
+                }
+                updateSources(updated)
+                if (activeSourceId == "src_default" && freshChannels.none { it.id == activeChannelId }) {
+                    activeChannelId = freshChannels.first().id
+                }
+                syncStatusBadge = "Güncel"
+                if (!silent) {
+                    Toast.makeText(context, "Türkiye listesi güncellendi (${freshChannels.size} kanal)", Toast.LENGTH_SHORT).show()
+                }
+            } else {
+                // Sunucu boş dönerse yerleşik yedek listeye düş
+                val fallback = if (defSrc.channels.isNotEmpty()) defSrc.channels else getFallbackChannels()
+                val updated = sources.map {
+                    if (it.id == "src_default") it.copy(channels = fallback) else it
+                }
+                updateSources(updated)
+                syncStatusBadge = "Yedek Liste"
+            }
+        } catch (e: Exception) {
+            // İnternet yoksa veya iptv-org sunucusuna erişilemiyorsa yerleşik yedek listeyi koru
+            val fallback = if (defSrc.channels.isNotEmpty()) defSrc.channels else getFallbackChannels()
+            val updated = sources.map {
+                if (it.id == "src_default") it.copy(channels = fallback) else it
+            }
+            updateSources(updated)
+            syncStatusBadge = "Çevrimdışı Yedek"
+            if (!silent) {
+                Toast.makeText(context, "Sunucuya erişilemedi, yerleşik yedek liste kullanılıyor", Toast.LENGTH_SHORT).show()
+            }
+        } finally {
+            if (!silent) isLoadingM3u = false
+        }
+    }
+
+    // 2. GitHub Releases Üzerinden Otomatik Güncelleme Kontrolü
+    suspend fun checkGitHubUpdate(showPopupIfNew: Boolean = false) {
+        updateStatus = "GitHub kontrol ediliyor..."
+        try {
+            val result = withContext(Dispatchers.IO) {
+                val url = URL("https://api.github.com/repos/mmsuveren-ctrl/ISIK-TV/releases/latest")
+                val conn = url.openConnection() as HttpURLConnection
+                conn.setRequestProperty("Accept", "application/vnd.github.v3+json")
+                conn.connectTimeout = 8000
+                conn.readTimeout = 8000
+                if (conn.responseCode == 200) {
+                    conn.inputStream.bufferedReader().readText()
+                } else {
+                    null
+                }
+            }
+            if (result != null) {
+                val json = JSONObject(result)
+                val tagName = json.optString("tag_name", BuildConfig.VERSION_NAME)
+                val bodyText = json.optString("body", "Yeni sürüm iyileştirmeleri ve hata düzeltmeleri.")
+                var downloadUrl = json.optString("html_url", "https://github.com/mmsuveren-ctrl/ISIK-TV/releases")
+
+                // Doğrudan APK asset linki varsa onu al
+                val assets = json.optJSONArray("assets")
+                if (assets != null) {
+                    for (i in 0 until assets.length()) {
+                        val asset = assets.getJSONObject(i)
+                        val name = asset.optString("name", "")
+                        if (name.endsWith(".apk", ignoreCase = true)) {
+                            downloadUrl = asset.optString("browser_download_url", downloadUrl)
+                            break
+                        }
+                    }
+                }
+
+                val cleanTag = tagName.removePrefix("v").trim()
+                if (cleanTag.isNotEmpty() && cleanTag != BuildConfig.VERSION_NAME) {
+                    updateStatus = "Yeni sürüm mevcut: v$cleanTag"
+                    latestReleaseUrl = downloadUrl
+                    availableUpdateVersion = "v$cleanTag"
+                    availableUpdateUrl = downloadUrl
+                    availableUpdateNotes = bodyText
+                    if (showPopupIfNew) {
+                        showUpdatePopup = true
+                    }
+                } else {
+                    updateStatus = "Uygulamanız güncel (v${BuildConfig.VERSION_NAME})"
+                    latestReleaseUrl = null
+                }
+            } else {
+                updateStatus = "Uygulamanız güncel (v${BuildConfig.VERSION_NAME})"
+            }
+        } catch (e: Exception) {
+            updateStatus = "Güncelleme kontrolü yapılamadı (Mevcut: v${BuildConfig.VERSION_NAME})"
+        }
+    }
+
+    // Açılışta otomatik çalıştır: Ekran yönü + Canlı Türkiye M3U çekimi + Yeni sürüm kontrolü
     LaunchedEffect(Unit) {
         applyOrientation(orientationMode)
+        launch { syncDefaultTurkeySource(silent = true) }
+        launch { checkGitHubUpdate(showPopupIfNew = true) }
     }
 
     fun setSmoothVolume(newFraction: Float) {
@@ -537,13 +692,20 @@ fun IsikTvApp() {
     }
 
     suspend fun refreshM3uSource(source: M3uSource) {
+        if (source.id == "src_default") {
+            syncDefaultTurkeySource(silent = false)
+            return
+        }
         if (source.url.isBlank()) return
         isLoadingM3u = true
         try {
             val text = withContext(Dispatchers.IO) {
                 URL(source.url).readText(Charsets.UTF_8)
             }
-            val parsed = parseM3uContent(text, source.id)
+            val existingFavs = source.channels.filter { it.isFavorite }
+                .map { normalizeChannelNameForSort(it.name) }
+                .toSet()
+            val parsed = parseM3uContent(text, source.id, existingFavs)
             if (parsed.isNotEmpty()) {
                 val updated = sources.map {
                     if (it.id == source.id) it.copy(channels = parsed) else it
@@ -558,47 +720,12 @@ fun IsikTvApp() {
         }
     }
 
-    suspend fun checkGitHubUpdate() {
-        updateStatus = "GitHub kontrol ediliyor..."
-        try {
-            val result = withContext(Dispatchers.IO) {
-                val url = URL("https://api.github.com/repos/mmsuveren-ctrl/ISIK-TV/releases/latest")
-                val conn = url.openConnection() as HttpURLConnection
-                conn.setRequestProperty("Accept", "application/vnd.github.v3+json")
-                conn.connectTimeout = 8000
-                conn.readTimeout = 8000
-                if (conn.responseCode == 200) {
-                    conn.inputStream.bufferedReader().readText()
-                } else {
-                    null
-                }
-            }
-            if (result != null) {
-                val json = JSONObject(result)
-                val tagName = json.optString("tag_name", BuildConfig.VERSION_NAME)
-                val htmlUrl = json.optString("html_url", "https://github.com/mmsuveren-ctrl/ISIK-TV/releases")
-                val cleanTag = tagName.removePrefix("v")
-                if (cleanTag != BuildConfig.VERSION_NAME) {
-                    updateStatus = "Yeni sürüm bulundu: v$cleanTag"
-                    latestReleaseUrl = htmlUrl
-                } else {
-                    updateStatus = "Uygulamanız güncel (v${BuildConfig.VERSION_NAME})"
-                    latestReleaseUrl = null
-                }
-            } else {
-                updateStatus = "Henüz yayınlanmış yeni sürüm yok (Mevcut: v${BuildConfig.VERSION_NAME})"
-            }
-        } catch (e: Exception) {
-            updateStatus = "Güncelleme kontrolü başarısız: Bağlantı hatası"
-        }
-    }
-
     val exoPlayer = remember {
         ExoPlayer.Builder(context).build().apply {
             playWhenReady = true
             addListener(object : Player.Listener {
                 override fun onPlayerError(error: PlaybackException) {
-                    streamStatusText = "Yayın açılmadı (Harici oynatıcı veya başka M3U deneyin)"
+                    streamStatusText = "Yayın açılmadı (Harici oynatıcı veya başka kanal deneyin)"
                 }
 
                 override fun onPlaybackStateChanged(playbackState: Int) {
@@ -640,6 +767,7 @@ fun IsikTvApp() {
 
     BackHandler(enabled = true) {
         when {
+            showUpdatePopup -> showUpdatePopup = false
             pendingUnlockSource != null -> pendingUnlockSource = null
             editingChannel != null -> editingChannel = null
             activeDialog != null -> activeDialog = null
@@ -898,12 +1026,21 @@ fun IsikTvApp() {
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "IŞIK TV (${displayedChannels.size})",
-                        color = Color.White,
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.Bold
-                    )
+                    Column {
+                        Text(
+                            text = "IŞIK TV (${displayedChannels.size})",
+                            color = Color.White,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        if (activeSource.id == "src_default") {
+                            Text(
+                                text = "Durum: $syncStatusBadge",
+                                color = if (syncStatusBadge == "Güncel") Color(0xFF81C784) else Color(0xFFFFD54F),
+                                fontSize = 10.sp
+                            )
+                        }
+                    }
                     Row {
                         IconButton(
                             onClick = { activeDialog = "edit_channels" },
@@ -922,12 +1059,12 @@ fun IsikTvApp() {
                     }
                 }
 
-                // Çoklu M3U Liste Seçici Şeridi (Yatay Kaydırmalı)
+                // Çoklu M3U Liste Seçici Şeridi
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState())
-                        .padding(bottom = 8.dp),
+                        .padding(vertical = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     sources.forEach { src ->
@@ -1092,6 +1229,45 @@ fun IsikTvApp() {
             }
         }
 
+        // OTOMATİK YENİ GÜNCELLEME UYARI PENCERESİ
+        if (showUpdatePopup && availableUpdateVersion != null) {
+            AlertDialog(
+                onDismissRequest = { showUpdatePopup = false },
+                containerColor = Color(0xFF181818),
+                title = {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(Icons.Default.SystemUpdate, contentDescription = null, tint = Color(0xFFE50914))
+                        Text("Yeni Güncelleme Var (${availableUpdateVersion})", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    }
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("IŞIK TV'nin yeni sürümü yayınlandı. Hemen indirip güncelleyebilirsiniz:", color = Color.LightGray, fontSize = 13.sp)
+                        Text(availableUpdateNotes, color = Color.White, fontSize = 12.sp, maxLines = 6, overflow = TextOverflow.Ellipsis)
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            showUpdatePopup = false
+                            availableUpdateUrl?.let { url ->
+                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                                context.startActivity(intent)
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE50914))
+                    ) {
+                        Text("Şimdi İndir", color = Color.White, fontWeight = FontWeight.Bold)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showUpdatePopup = false }) {
+                        Text("Daha Sonra", color = Color.LightGray)
+                    }
+                }
+            )
+        }
+
         // PIN KİLİDİ AÇMA PENCERESİ
         if (pendingUnlockSource != null) {
             val targetSrc = pendingUnlockSource!!
@@ -1158,7 +1334,7 @@ fun IsikTvApp() {
                             value = newM3uTitle,
                             onValueChange = { newM3uTitle = it },
                             singleLine = true,
-                            placeholder = { Text("Liste Adı (Örn: Spor, Ulusal, Özel)", color = Color.Gray, fontSize = 12.sp) },
+                            placeholder = { Text("Liste Adı (Örn: Spor, Özel)", color = Color.Gray, fontSize = 12.sp) },
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedTextColor = Color.White,
                                 unfocusedTextColor = Color.White,
@@ -1195,20 +1371,11 @@ fun IsikTvApp() {
                             modifier = Modifier.fillMaxWidth()
                         )
 
-                        // Tek Tıkla Hazır Listeler
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            TextButton(onClick = {
-                                newM3uTitle = "Türkiye M3U"
-                                newM3uUrl = "https://iptv-org.github.io/iptv/countries/tr.m3u"
-                            }) {
-                                Text("+ Türkiye M3U", color = Color(0xFF64B5F6), fontSize = 11.sp)
-                            }
-                            TextButton(onClick = {
-                                newM3uTitle = "Açık Spor Kanalları"
-                                newM3uUrl = "https://iptv-org.github.io/iptv/categories/sports.m3u"
-                            }) {
-                                Text("+ Açık Spor Listesi", color = Color(0xFF81C784), fontSize = 11.sp)
-                            }
+                        TextButton(onClick = {
+                            newM3uTitle = "Açık Spor Kanalları"
+                            newM3uUrl = "https://iptv-org.github.io/iptv/categories/sports.m3u"
+                        }) {
+                            Text("+ Hazır Açık Spor Listesini Doldur", color = Color(0xFF81C784), fontSize = 12.sp)
                         }
 
                         Button(
@@ -1254,13 +1421,16 @@ fun IsikTvApp() {
                                             Icon(Icons.Default.Refresh, contentDescription = "Yenile", tint = Color(0xFF64B5F6), modifier = Modifier.size(16.dp))
                                         }
                                     }
-                                    if (sources.size > 1) {
+                                    if (src.id != "src_default") {
                                         IconButton(
                                             onClick = {
                                                 val updated = sources.filterNot { it.id == src.id }
                                                 updateSources(updated)
                                                 if (activeSourceId == src.id) {
                                                     activeSourceId = updated.first().id
+                                                }
+                                                if (startupSourceId == src.id) {
+                                                    setStartupSource("src_default")
                                                 }
                                             },
                                             modifier = Modifier.size(28.dp)
@@ -1302,7 +1472,7 @@ fun IsikTvApp() {
                             activeDialog = null
                             currentChannel?.let { openInExternalPlayer(it) }
                         }
-                        MenuRowButton("Ayarlar ve Sürüm Kontrolü") {
+                        MenuRowButton("Ayarlar (Açılış Listesi & Güncelleme)") {
                             activeDialog = "settings"
                         }
                         MenuRowButton("Değişiklik Geçmişi (Changelog)") {
@@ -1429,11 +1599,9 @@ fun IsikTvApp() {
                 dismissButton = {
                     if (activeSource.id == "src_default") {
                         TextButton(onClick = {
-                            val def = getDefaultChannels()
-                            updateActiveSourceChannels(def)
-                            Toast.makeText(context, "Varsayılan Türksat listesine sıfırlandı", Toast.LENGTH_SHORT).show()
+                            scope.launch { syncDefaultTurkeySource(silent = false) }
                         }) {
-                            Text("Sıfırla", color = Color.LightGray, fontSize = 12.sp)
+                            Text("Canlı Yenile", color = Color(0xFF81C784), fontSize = 12.sp)
                         }
                     }
                 }
@@ -1502,7 +1670,7 @@ fun IsikTvApp() {
             )
         }
 
-        // AYARLAR SAYFASI ("Dikey" butonu taşma düzeltmeli)
+        // AYARLAR SAYFASI (Açılışta Varsayılan Liste + Ekran Yönü + Sürüm Kontrolü)
         if (activeDialog == "settings") {
             AlertDialog(
                 onDismissRequest = { activeDialog = null },
@@ -1510,9 +1678,43 @@ fun IsikTvApp() {
                 title = { Text("Ayarlar", color = Color.White, fontWeight = FontWeight.Bold) },
                 text = {
                     Column(
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.verticalScroll(rememberScrollState())
                     ) {
+                        Text("Açılışta Varsayılan Liste:", color = Color(0xFFFFD54F), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            sources.forEach { src ->
+                                val isSelectedStartup = src.id == startupSourceId
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(
+                                            color = if (isSelectedStartup) Color(0xFF3A1518) else Color(0xFF242424),
+                                            shape = RoundedCornerShape(8.dp)
+                                        )
+                                        .border(
+                                            width = if (isSelectedStartup) 1.dp else 0.dp,
+                                            color = Color(0xFFE50914),
+                                            shape = RoundedCornerShape(8.dp)
+                                        )
+                                        .clickable {
+                                            setStartupSource(src.id)
+                                            Toast.makeText(context, "Açılış listesi: ${src.title}", Toast.LENGTH_SHORT).show()
+                                        }
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(src.title, color = Color.White, fontSize = 13.sp)
+                                    if (isSelectedStartup) {
+                                        Icon(Icons.Default.CheckCircle, contentDescription = "Seçili", tint = Color(0xFFE50914), modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            }
+                        }
+
+                        HorizontalDivider(color = Color.DarkGray)
+
                         Text("Ekran Yönü:", color = Color.LightGray, fontSize = 13.sp)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -1531,12 +1733,12 @@ fun IsikTvApp() {
 
                         HorizontalDivider(color = Color.DarkGray)
 
-                        Text("Sürüm Kontrolü (GitHub):", color = Color.LightGray, fontSize = 13.sp)
+                        Text("Uygulama Güncelleme (GitHub):", color = Color.LightGray, fontSize = 13.sp)
                         Text(updateStatus, color = Color.White, fontSize = 13.sp)
 
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(
-                                onClick = { scope.launch { checkGitHubUpdate() } },
+                                onClick = { scope.launch { checkGitHubUpdate(showPopupIfNew = true) } },
                                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2C2C2C))
                             ) {
                                 Text("Güncellemeleri Denetle", color = Color.White, fontSize = 12.sp)
@@ -1574,7 +1776,7 @@ fun IsikTvApp() {
                         Text("IŞIK TV", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                         Text("Versiyon: v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})", color = Color(0xFFE50914), fontSize = 14.sp)
                         Text(
-                            "Android telefonlar ve Google TV / Android TV cihazları için geliştirilmiş reklamsız, çoklu M3U ve PIN korumalı canlı yayın oynatıcısı.",
+                            "Android telefonlar ve Google TV / Android TV cihazları için geliştirilmiş reklamsız, kendi kendini güncelleyen, çoklu M3U ve PIN korumalı canlı yayın oynatıcısı.",
                             color = Color.LightGray,
                             fontSize = 13.sp
                         )
@@ -1600,27 +1802,19 @@ fun IsikTvApp() {
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.verticalScroll(rememberScrollState())
                     ) {
-                        Text("v1.3 (Güncel)", color = Color(0xFFE50914), fontWeight = FontWeight.Bold)
+                        Text("v1.4 (Güncel)", color = Color(0xFFE50914), fontWeight = FontWeight.Bold)
                         Text(
-                            "• Gelişmiş Türksat sıralaması: (1080p), [Not 24/7] gibi etiketleri temizleyip kanalları tam Türksat sırasına dizer\n" +
-                            "• Çoklu M3U Yöneticisi eklendi: Sınırsız M3U listesi ekleme ve listeler arası hızlı geçiş\n" +
-                            "• PIN Şifreli M3U listesi koruması eklendi (Özel/Yetişkin listeler için 4 haneli kilit)\n" +
-                            "• Açık Spor kanalları (HT Spor, Sports TV vb.) ve hazır spor listesi kısayolu eklendi\n" +
-                            "• Ayarlar ekranındaki Dikey butonunun metin taşması düzeltildi",
+                            "• Kendi Kendini Güncelleyen 'Türkiye (Güncel)' varsayılan listesi: Açılışta canlı kaynak çekilir, (1080p)/[Geo-blocked] etiketleri temizlenir ve Türksat sırasına dizilir\n" +
+                            "• Çift kademeli yedekleme: İnternet veya sunucu kesintisinde otomatik olarak yerleşik yedek listeye geçer\n" +
+                            "• Ayarlar menüsüne 'Açılışta Varsayılan Liste' tercihi eklendi\n" +
+                            "• Uygulama açılışında yeni sürüm bulunduğunda otomatik 'Yeni Güncelleme Var' uyarı penceresi eklendi",
                             color = Color.LightGray,
                             fontSize = 13.sp
                         )
                         HorizontalDivider(color = Color.DarkGray)
-                        Text("v1.2", color = Color.White, fontWeight = FontWeight.Bold)
+                        Text("v1.3", color = Color.White, fontWeight = FontWeight.Bold)
                         Text(
-                            "• Akıcı ses kaydırma, favori kanallar, kanal düzenleme ve çıkış butonu.",
-                            color = Color.Gray,
-                            fontSize = 13.sp
-                        )
-                        HorizontalDivider(color = Color.DarkGray)
-                        Text("v1.1", color = Color.White, fontWeight = FontWeight.Bold)
-                        Text(
-                            "• Özel logo, ulusal kanallar, Menü, Ayarlar, Harici Oynatıcı ve Ekran Döndürme.",
+                            "• Çoklu M3U Yöneticisi, PIN korumalı listeler, Türksat sıralaması ve açık spor kanalları.",
                             color = Color.Gray,
                             fontSize = 13.sp
                         )
