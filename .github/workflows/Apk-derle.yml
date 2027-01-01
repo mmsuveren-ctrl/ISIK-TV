@@ -57,5 +57,5 @@ jobs:
         with:
           tag_name: ${{ steps.ver.outputs.version }}
           name: "IŞIK TV ${{ steps.ver.outputs.version }}"
-          body: "IŞIK TV ${{ steps.ver.outputs.version }} otomatik derleme sürümü."
+          body: "IŞIK TV ${{ steps.ver.outputs.version }} sürümü."
           files: ISIK-TV.apk
