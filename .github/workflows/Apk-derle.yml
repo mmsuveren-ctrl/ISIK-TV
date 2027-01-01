@@ -33,12 +33,25 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
-      - name: Gradle Wrapper Oluştur ve ISIK-TV APK Derle
+      - name: Gradle Wrapper Oluştur ve Release APK Derle
         run: |
           gradle wrapper --gradle-version 8.7
           chmod +x gradlew
-          ./gradlew assembleDebug
-          cp app/build/outputs/apk/debug/app-debug.apk ISIK-TV.apk
+          ./gradlew assembleRelease
+
+      - name: Sabit Anahtar ile APK İmzala
+        run: |
+          if [ ! -f "isiktv-fixed.jks" ]; then
+            keytool -genkeypair -v -keystore isiktv-fixed.jks -alias isiktv -keyalg RSA -keysize 2048 -validity 10000 -storepass isiktv1234 -keypass isiktv1234 -dname "CN=ISIK-TV, OU=App, O=ISIK, L=Kayseri, ST=TR, C=TR"
+            git config user.name "github-actions[bot]"
+            git config user.email "github-actions[bot]@users.noreply.github.com"
+            git add isiktv-fixed.jks
+            git commit -m "Sabit APK imza anahtari eklendi"
+            git push
+          fi
+          BUILD_TOOLS=$(ls -d $ANDROID_HOME/build-tools/* | tail -n 1)
+          $BUILD_TOOLS/zipalign -v -p 4 app/build/outputs/apk/release/app-release-unsigned.apk aligned.apk
+          $BUILD_TOOLS/apksigner sign --ks isiktv-fixed.jks --ks-key-alias isiktv --ks-pass pass:isiktv1234 --key-pass pass:isiktv1234 --out ISIK-TV.apk aligned.apk
 
       - name: Sürüm Numarasını Oku
         id: ver
