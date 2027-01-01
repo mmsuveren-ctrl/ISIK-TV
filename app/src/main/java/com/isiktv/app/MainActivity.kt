@@ -317,11 +317,12 @@ fun saveSourcesToPrefs(prefs: android.content.SharedPreferences, sources: List<M
         obj.put("channels", chArr)
         arr.put(obj)
     }
-    prefs.edit().putString("m3u_sources_v16", arr.toString()).apply()
+    prefs.edit().putString("m3u_sources_v17", arr.toString()).apply()
 }
 
 fun loadSourcesFromPrefs(prefs: android.content.SharedPreferences): List<M3uSource> {
-    val raw = prefs.getString("m3u_sources_v16", null)
+    val raw = prefs.getString("m3u_sources_v17", null)
+        ?: prefs.getString("m3u_sources_v16", null)
         ?: prefs.getString("m3u_sources_v15", null)
         ?: prefs.getString("m3u_sources_v14", null)
     if (raw == null) {
@@ -386,7 +387,6 @@ fun keyCodeToDigit(keyCode: Int): String? = when (keyCode) {
     else -> null
 }
 
-// TV Kumandası (D-Pad) Odaklanabilir İkon Butonu
 @Composable
 fun TvFocusableIconButton(
     icon: ImageVector,
@@ -426,7 +426,6 @@ fun TvFocusableIconButton(
     }
 }
 
-// TV Kumandası Odaklanabilir Metin Butonu
 @Composable
 fun TvFocusableActionButton(
     text: String,
@@ -475,6 +474,8 @@ fun IsikTvApp() {
     val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
 
     val rootFocusRequester = remember { FocusRequester() }
+    val activeChannelFocusRequester = remember { FocusRequester() }
+    val unlockButtonFocusRequester = remember { FocusRequester() }
     val settingsButtonFocusRequester = remember { FocusRequester() }
     val menuFirstItemFocusRequester = remember { FocusRequester() }
     val settingsFirstItemFocusRequester = remember { FocusRequester() }
@@ -540,6 +541,7 @@ fun IsikTvApp() {
     var isChannelDrawerOpen by remember { mutableStateOf(true) }
     var isControlsVisible by remember { mutableStateOf(true) }
     var activeDialog by remember { mutableStateOf<String?>(null) }
+    var focusRequestTrigger by remember { mutableIntStateOf(0) }
 
     var newM3uTitle by remember { mutableStateOf("") }
     var newM3uUrl by remember { mutableStateOf("") }
@@ -566,6 +568,23 @@ fun IsikTvApp() {
     var updateStatus by remember { mutableStateOf("Sürüm kontrol ediliyor...") }
     var latestReleaseUrl by remember { mutableStateOf<String?>(null) }
 
+    // Sol kanal listesi açıldığında veya kaynak değiştiğinde kumanda odağını doğrudan aktif kanal satırına taşı
+    LaunchedEffect(isChannelDrawerOpen, activeSourceId, isActiveSourceLocked, focusRequestTrigger) {
+        if (isChannelDrawerOpen && activeDialog == null && pendingUnlockSource == null) {
+            delay(100)
+            if (isActiveSourceLocked) {
+                try { unlockButtonFocusRequester.requestFocus() } catch (_: Exception) {}
+            } else if (displayedChannels.isNotEmpty()) {
+                val targetIdx = selectedIndex.coerceIn(0, displayedChannels.lastIndex)
+                try {
+                    channelListState.scrollToItem(targetIdx)
+                    delay(50)
+                    activeChannelFocusRequester.requestFocus()
+                } catch (_: Exception) {}
+            }
+        }
+    }
+
     // Dialog açıldığında kumanda odağını otomatik olarak ilgili pencereye taşı
     LaunchedEffect(activeDialog) {
         delay(80)
@@ -576,8 +595,28 @@ fun IsikTvApp() {
                 "m3u_manager" -> m3uFirstItemFocusRequester.requestFocus()
                 "edit_channels" -> editFirstItemFocusRequester.requestFocus()
                 "exit_confirm" -> exitConfirmFocusRequester.requestFocus()
+                null -> {
+                    if (!isChannelDrawerOpen && !isControlsVisible) {
+                        rootFocusRequester.requestFocus()
+                    }
+                }
             }
         } catch (_: Exception) {
+        }
+    }
+
+    fun openDrawerWithFocus() {
+        isChannelDrawerOpen = true
+        focusRequestTrigger++
+    }
+
+    fun closeDrawerAndRestoreFocus() {
+        isChannelDrawerOpen = false
+        if (!isControlsVisible) {
+            scope.launch {
+                delay(50)
+                try { rootFocusRequester.requestFocus() } catch (_: Exception) {}
+            }
         }
     }
 
@@ -783,10 +822,6 @@ fun IsikTvApp() {
 
     LaunchedEffect(Unit) {
         applyOrientation(orientationMode)
-        try {
-            rootFocusRequester.requestFocus()
-        } catch (_: Exception) {
-        }
         launch { syncDefaultTurkeySource(silent = true) }
         launch { checkGitHubUpdate(showPopupIfNew = true) }
     }
@@ -951,8 +986,14 @@ fun IsikTvApp() {
             pendingUnlockSource != null -> pendingUnlockSource = null
             editingChannel != null -> editingChannel = null
             activeDialog != null -> activeDialog = null
-            isChannelDrawerOpen -> isChannelDrawerOpen = false
-            isControlsVisible -> isControlsVisible = false
+            isChannelDrawerOpen -> closeDrawerAndRestoreFocus()
+            isControlsVisible -> {
+                isControlsVisible = false
+                scope.launch {
+                    delay(50)
+                    try { rootFocusRequester.requestFocus() } catch (_: Exception) {}
+                }
+            }
             else -> activeDialog = "exit_confirm"
         }
     }
@@ -981,6 +1022,7 @@ fun IsikTvApp() {
                     }
 
                     when (code) {
+                        // Özel CH+/CH- tuşları her zaman kanal değiştirir
                         KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_PAGE_UP -> {
                             switchToNextChannel()
                             true
@@ -989,6 +1031,16 @@ fun IsikTvApp() {
                             switchToPreviousChannel()
                             true
                         }
+                        // TV Rehberi / Guide tuşu sol kanal listesini açıp odaklar
+                        KeyEvent.KEYCODE_GUIDE, KeyEvent.KEYCODE_TV -> {
+                            if (!isChannelDrawerOpen) {
+                                openDrawerWithFocus()
+                            } else {
+                                closeDrawerAndRestoreFocus()
+                            }
+                            true
+                        }
+                        // Tam ekrandayken Yukarı/Aşağı ok kanal değiştirir; liste açıkken listede gezinir
                         KeyEvent.KEYCODE_DPAD_UP -> {
                             if (!isChannelDrawerOpen && !isControlsVisible) {
                                 switchToPreviousChannel()
@@ -1001,15 +1053,21 @@ fun IsikTvApp() {
                                 true
                             } else false
                         }
-                        KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                            if (isChannelDrawerOpen && !isControlsVisible) {
-                                isChannelDrawerOpen = false
+                        // Tam ekrandayken Sol ok tuşu kanal listesini açıp odağı kanala verir
+                        KeyEvent.KEYCODE_DPAD_LEFT -> {
+                            if (!isChannelDrawerOpen && !isControlsVisible) {
+                                openDrawerWithFocus()
                                 true
                             } else false
                         }
-                        KeyEvent.KEYCODE_DPAD_LEFT -> {
+                        // Tam ekrandayken Sağ ok tuşu üst/alt kontrolleri açıp odağı Ayarlar'a verir
+                        KeyEvent.KEYCODE_DPAD_RIGHT -> {
                             if (!isChannelDrawerOpen && !isControlsVisible) {
-                                isChannelDrawerOpen = true
+                                isControlsVisible = true
+                                scope.launch {
+                                    delay(60)
+                                    try { settingsButtonFocusRequester.requestFocus() } catch (_: Exception) {}
+                                }
                                 true
                             } else false
                         }
@@ -1151,7 +1209,10 @@ fun IsikTvApp() {
                     TvFocusableIconButton(
                         icon = Icons.Default.List,
                         contentDescription = "Kanal Listesi",
-                        onClick = { isChannelDrawerOpen = !isChannelDrawerOpen }
+                        onClick = {
+                            if (isChannelDrawerOpen) closeDrawerAndRestoreFocus()
+                            else openDrawerWithFocus()
+                        }
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Column {
@@ -1286,8 +1347,8 @@ fun IsikTvApp() {
             Column(
                 modifier = Modifier
                     .fillMaxHeight()
-                    .width(315.dp)
-                    .background(Color(0xF00D0D0D))
+                    .width(320.dp)
+                    .background(Color(0xF20D0D0D))
                     .padding(12.dp)
             ) {
                 Row(
@@ -1393,7 +1454,7 @@ fun IsikTvApp() {
                     }
                 }
 
-                // Tümü / Favoriler Sekmeleri (Kumanda Odaklı)
+                // Tümü / Favoriler Sekmeleri
                 val favCount = remember(currentSourceChannels) { currentSourceChannels.count { it.isFavorite } }
                 Row(
                     modifier = Modifier
@@ -1439,6 +1500,7 @@ fun IsikTvApp() {
                         TvFocusableActionButton(
                             text = "PIN Girerek Aç",
                             containerColor = Color(0xFFE50914),
+                            focusRequester = unlockButtonFocusRequester,
                             onClick = {
                                 pinEntryInput = ""
                                 pendingUnlockSource = activeSource
@@ -1454,9 +1516,14 @@ fun IsikTvApp() {
                         itemsIndexed(displayedChannels) { index, channel ->
                             var isFocused by remember { mutableStateOf(false) }
                             val isSelected = channel.id == activeChannelId
+                            val itemFocusMod = if (index == selectedIndex) {
+                                Modifier.focusRequester(activeChannelFocusRequester)
+                            } else {
+                                Modifier
+                            }
 
                             Box(
-                                modifier = Modifier
+                                modifier = itemFocusMod
                                     .fillMaxWidth()
                                     .onFocusChanged { isFocused = it.isFocused }
                                     .focusable()
@@ -1473,7 +1540,16 @@ fun IsikTvApp() {
                                         color = Color.White,
                                         shape = RoundedCornerShape(8.dp)
                                     )
-                                    .clickable { activeChannelId = channel.id }
+                                    .clickable {
+                                        if (activeChannelId == channel.id) {
+                                            // Zaten seçili kanala tekrar OK basılırsa tam ekrana geç
+                                            closeDrawerAndRestoreFocus()
+                                            isControlsVisible = false
+                                        } else {
+                                            activeChannelId = channel.id
+                                            channelOsdBannerText = "${index + 1}. ${channel.name}"
+                                        }
+                                    }
                                     .padding(start = 10.dp, end = 6.dp, top = 6.dp, bottom = 6.dp)
                             ) {
                                 Row(
@@ -1748,7 +1824,7 @@ fun IsikTvApp() {
             )
         }
 
-        // MENÜ SAYFASI (TV Kumandası Tam Odaklı)
+        // MENÜ SAYFASI
         if (activeDialog == "menu") {
             AlertDialog(
                 onDismissRequest = { activeDialog = null },
@@ -2136,18 +2212,18 @@ fun IsikTvApp() {
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.verticalScroll(rememberScrollState())
                     ) {
-                        Text("v1.6 (Güncel)", color = Color(0xFFE50914), fontWeight = FontWeight.Bold)
+                        Text("v1.7 (Güncel)", color = Color(0xFFE50914), fontWeight = FontWeight.Bold)
                         Text(
-                            "• TV Box D-Pad kumanda odak düzeltmesi: Üst/alt çubuktaki ve menü pencerelerindeki tüm butonlar artık kumanda ok tuşlarıyla seçilip OK tuşuyla tıklanabilir\n" +
-                            "• Açılan diyalog pencerelerine otomatik kumanda odağı eklendi\n" +
-                            "• Hem CH+/CH- hem de tam ekranda Yukarı/Aşağı ok ile kanal değiştirme ve 0-9 rakam tuşlarıyla kanal numarası girme",
+                            "• Google TV kumandası sol tuş odak iyileştirmesi: Sol ok (veya TV rehber tuşu) ile kanal listesi açıldığında odak otomatik olarak aktif kanala geçer\n" +
+                            "• Liste içinde Yukarı/Aşağı oklarla gezinme, OK tuşuyla kanalı açma ve tekrar OK ile tam ekrana geçme\n" +
+                            "• Tam ekranda Sağ ok tuşu ile üst kontrol barına ve Ayarlar menüsüne doğrudan odaklanma",
                             color = Color.LightGray,
                             fontSize = 13.sp
                         )
                         HorizontalDivider(color = Color.DarkGray)
-                        Text("v1.5", color = Color.White, fontWeight = FontWeight.Bold)
+                        Text("v1.6", color = Color.White, fontWeight = FontWeight.Bold)
                         Text(
-                            "• Rakam tuşlarıyla kanal numarası girişi ve OSD kanal bilgi kutusu.",
+                            "• TV Box D-Pad kumanda odak düzeltmesi ve 0-9 rakam tuşlarıyla kanal numarası girme.",
                             color = Color.Gray,
                             fontSize = 13.sp
                         )
