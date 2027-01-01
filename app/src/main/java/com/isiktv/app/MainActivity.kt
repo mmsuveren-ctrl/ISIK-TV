@@ -5,7 +5,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
 import android.media.AudioManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
 import android.view.WindowManager
@@ -13,6 +16,7 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.annotation.OptIn
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -54,7 +58,11 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -82,6 +90,12 @@ data class M3uSource(
     val pin: String = "",
     val channels: List<TvChannel> = emptyList()
 )
+
+enum class ConnectionQuality {
+    GOOD,     // Yeşil: Akıcı yayın ve iyi tampon/bağlantı
+    MODERATE, // Sarı: Bağlanıyor, tampon dolduruyor veya orta hız
+    POOR      // Kırmızı: Düşük hız, takılma veya bağlantı yok
+}
 
 const val LIVE_TURKEY_M3U_URL = "https://iptv-org.github.io/iptv/countries/tr.m3u"
 
@@ -317,14 +331,14 @@ fun saveSourcesToPrefs(prefs: android.content.SharedPreferences, sources: List<M
         obj.put("channels", chArr)
         arr.put(obj)
     }
-    prefs.edit().putString("m3u_sources_v17", arr.toString()).apply()
+    prefs.edit().putString("m3u_sources_v18", arr.toString()).apply()
 }
 
 fun loadSourcesFromPrefs(prefs: android.content.SharedPreferences): List<M3uSource> {
-    val raw = prefs.getString("m3u_sources_v17", null)
+    val raw = prefs.getString("m3u_sources_v18", null)
+        ?: prefs.getString("m3u_sources_v17", null)
         ?: prefs.getString("m3u_sources_v16", null)
         ?: prefs.getString("m3u_sources_v15", null)
-        ?: prefs.getString("m3u_sources_v14", null)
     if (raw == null) {
         return listOf(
             M3uSource(
@@ -385,6 +399,20 @@ fun keyCodeToDigit(keyCode: Int): String? = when (keyCode) {
     KeyEvent.KEYCODE_8, KeyEvent.KEYCODE_NUMPAD_8 -> "8"
     KeyEvent.KEYCODE_9, KeyEvent.KEYCODE_NUMPAD_9 -> "9"
     else -> null
+}
+
+fun isNetworkAvailable(context: Context): Boolean {
+    val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+        val network = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(network) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    } else {
+        @Suppress("DEPRECATION")
+        val netInfo = cm.activeNetworkInfo
+        @Suppress("DEPRECATION")
+        return netInfo != null && netInfo.isConnected
+    }
 }
 
 @Composable
@@ -465,6 +493,7 @@ fun TvFocusableActionButton(
     }
 }
 
+@OptIn(UnstableApi::class)
 @Composable
 fun IsikTvApp() {
     val context = LocalContext.current
@@ -498,6 +527,10 @@ fun IsikTvApp() {
 
     var typedChannelDigits by remember { mutableStateOf("") }
     var channelOsdBannerText by remember { mutableStateOf<String?>(null) }
+
+    // Sağ üst minimal bağlantı noktası state'i
+    var connectionQuality by remember { mutableStateOf(ConnectionQuality.MODERATE) }
+    var hasTriedBackupStream by remember { mutableStateOf(false) }
 
     var availableUpdateVersion by remember { mutableStateOf<String?>(null) }
     var availableUpdateUrl by remember { mutableStateOf<String?>(null) }
@@ -568,7 +601,6 @@ fun IsikTvApp() {
     var updateStatus by remember { mutableStateOf("Sürüm kontrol ediliyor...") }
     var latestReleaseUrl by remember { mutableStateOf<String?>(null) }
 
-    // Sol kanal listesi açıldığında veya kaynak değiştiğinde kumanda odağını doğrudan aktif kanal satırına taşı
     LaunchedEffect(isChannelDrawerOpen, activeSourceId, isActiveSourceLocked, focusRequestTrigger) {
         if (isChannelDrawerOpen && activeDialog == null && pendingUnlockSource == null) {
             delay(100)
@@ -585,7 +617,6 @@ fun IsikTvApp() {
         }
     }
 
-    // Dialog açıldığında kumanda odağını otomatik olarak ilgili pencereye taşı
     LaunchedEffect(activeDialog) {
         delay(80)
         try {
@@ -934,22 +965,95 @@ fun IsikTvApp() {
         }
     }
 
-    val exoPlayer = remember {
-        ExoPlayer.Builder(context).build().apply {
-            playWhenReady = true
-            addListener(object : Player.Listener {
-                override fun onPlayerError(error: PlaybackException) {
-                    streamStatusText = "Yayın açılmadı (Harici oynatıcı veya başka kanal deneyin)"
-                }
+    val currentChannel = displayedChannels.getOrNull(selectedIndex)
 
-                override fun onPlaybackStateChanged(playbackState: Int) {
-                    streamStatusText = when (playbackState) {
-                        Player.STATE_BUFFERING -> "Yükleniyor..."
-                        Player.STATE_READY -> "Canlı"
-                        else -> streamStatusText
-                    }
+    // Hızlı kanal açılışı (600ms ilk kare tamponu) ve tarayıcı User-Agent destekli ExoPlayer
+    val exoPlayer = remember {
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                8000,   // minBufferMs
+                25000,  // maxBufferMs
+                600,    // bufferForPlaybackMs (hızlı ilk kare açılışı)
+                1200    // bufferForPlaybackAfterRebufferMs
+            )
+            .build()
+
+        val httpDataSourceFactory = DefaultHttpDataSource.Factory()
+            .setUserAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36")
+            .setAllowCrossProtocolRedirects(true)
+            .setConnectTimeoutMs(8000)
+            .setReadTimeoutMs(8000)
+
+        ExoPlayer.Builder(context)
+            .setLoadControl(loadControl)
+            .setMediaSourceFactory(DefaultMediaSourceFactory(httpDataSourceFactory))
+            .build()
+            .apply {
+                playWhenReady = true
+            }
+    }
+
+    DisposableEffect(exoPlayer, currentChannel?.id) {
+        val listener = object : Player.Listener {
+            override fun onPlayerError(error: PlaybackException) {
+                val norm = normalizeChannelNameForSort(currentChannel?.name ?: "")
+                // Show TV hata verirse veya ilk kaynak açılmazsa otomatik yedek akışa geç
+                if (!hasTriedBackupStream && norm.contains("show")) {
+                    hasTriedBackupStream = true
+                    streamStatusText = "Yedek sunucuya geçiliyor..."
+                    connectionQuality = ConnectionQuality.MODERATE
+                    exoPlayer.setMediaItem(MediaItem.fromUri("https://ciner-live.ercdn.net/showtv/showtv.m3u8"))
+                    exoPlayer.prepare()
+                    exoPlayer.playWhenReady = true
+                } else {
+                    streamStatusText = "Yayın açılmadı (Bağlantı zayıf veya kaynak kapalı)"
+                    connectionQuality = ConnectionQuality.POOR
                 }
-            })
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                when (playbackState) {
+                    Player.STATE_BUFFERING -> {
+                        streamStatusText = "Yükleniyor..."
+                        connectionQuality = if (isNetworkAvailable(context)) ConnectionQuality.MODERATE else ConnectionQuality.POOR
+                    }
+                    Player.STATE_READY -> {
+                        streamStatusText = "Canlı"
+                        connectionQuality = ConnectionQuality.GOOD
+                    }
+                    Player.STATE_ENDED -> {
+                        streamStatusText = "Yayın sonlandı"
+                        connectionQuality = ConnectionQuality.POOR
+                    }
+                    else -> {}
+                }
+            }
+        }
+        exoPlayer.addListener(listener)
+        onDispose {
+            exoPlayer.removeListener(listener)
+        }
+    }
+
+    // Periyodik bağlantı & tampon sağlığı izleyici (sağ üst nokta rengini anlık günceller)
+    LaunchedEffect(exoPlayer) {
+        while (true) {
+            delay(2000)
+            if (!isNetworkAvailable(context)) {
+                connectionQuality = ConnectionQuality.POOR
+            } else if (exoPlayer.playerError != null) {
+                connectionQuality = ConnectionQuality.POOR
+            } else if (exoPlayer.playbackState == Player.STATE_BUFFERING) {
+                val bufferedAheadMs = (exoPlayer.bufferedPosition - exoPlayer.currentPosition).coerceAtLeast(0L)
+                connectionQuality = if (bufferedAheadMs < 500L) ConnectionQuality.POOR else ConnectionQuality.MODERATE
+            } else if (exoPlayer.playbackState == Player.STATE_READY && exoPlayer.isPlaying) {
+                val bufferedAheadMs = (exoPlayer.bufferedPosition - exoPlayer.currentPosition).coerceAtLeast(0L)
+                connectionQuality = when {
+                    bufferedAheadMs >= 1500L -> ConnectionQuality.GOOD
+                    bufferedAheadMs >= 400L -> ConnectionQuality.MODERATE
+                    else -> ConnectionQuality.POOR
+                }
+            }
         }
     }
 
@@ -962,11 +1066,11 @@ fun IsikTvApp() {
         activity?.finishAffinity()
     }
 
-    val currentChannel = displayedChannels.getOrNull(selectedIndex)
-
     LaunchedEffect(currentChannel?.id, currentChannel?.streamUrl) {
         if (currentChannel != null) {
+            hasTriedBackupStream = false
             streamStatusText = "Bağlanıyor..."
+            connectionQuality = if (isNetworkAvailable(context)) ConnectionQuality.MODERATE else ConnectionQuality.POOR
             val mediaItem = MediaItem.fromUri(currentChannel.streamUrl)
             exoPlayer.setMediaItem(mediaItem)
             exoPlayer.prepare()
@@ -1022,7 +1126,6 @@ fun IsikTvApp() {
                     }
 
                     when (code) {
-                        // Özel CH+/CH- tuşları her zaman kanal değiştirir
                         KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_PAGE_UP -> {
                             switchToNextChannel()
                             true
@@ -1031,7 +1134,6 @@ fun IsikTvApp() {
                             switchToPreviousChannel()
                             true
                         }
-                        // TV Rehberi / Guide tuşu sol kanal listesini açıp odaklar
                         KeyEvent.KEYCODE_GUIDE, KeyEvent.KEYCODE_TV -> {
                             if (!isChannelDrawerOpen) {
                                 openDrawerWithFocus()
@@ -1040,7 +1142,6 @@ fun IsikTvApp() {
                             }
                             true
                         }
-                        // Tam ekrandayken Yukarı/Aşağı ok kanal değiştirir; liste açıkken listede gezinir
                         KeyEvent.KEYCODE_DPAD_UP -> {
                             if (!isChannelDrawerOpen && !isControlsVisible) {
                                 switchToPreviousChannel()
@@ -1053,14 +1154,12 @@ fun IsikTvApp() {
                                 true
                             } else false
                         }
-                        // Tam ekrandayken Sol ok tuşu kanal listesini açıp odağı kanala verir
                         KeyEvent.KEYCODE_DPAD_LEFT -> {
                             if (!isChannelDrawerOpen && !isControlsVisible) {
                                 openDrawerWithFocus()
                                 true
                             } else false
                         }
-                        // Tam ekrandayken Sağ ok tuşu üst/alt kontrolleri açıp odağı Ayarlar'a verir
                         KeyEvent.KEYCODE_DPAD_RIGHT -> {
                             if (!isChannelDrawerOpen && !isControlsVisible) {
                                 isControlsVisible = true
@@ -1131,6 +1230,21 @@ fun IsikTvApp() {
             modifier = Modifier.fillMaxSize()
         )
 
+        // Sağ Üst Köşede Dikkati Dağıtmayan Minimal Bağlantı Durum Noktası (Yeşil / Sarı / Kırmızı)
+        val dotColor = when (connectionQuality) {
+            ConnectionQuality.GOOD -> Color(0xFF00E676)     // Yeşil: İyi bağlantı
+            ConnectionQuality.MODERATE -> Color(0xFFFFD600) // Sarı: Orta / Tampon dolduruyor
+            ConnectionQuality.POOR -> Color(0xFFFF1744)     // Kırmızı: Düşük hız veya bağlantı yok
+        }
+        Box(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(top = if (isControlsVisible) 66.dp else 14.dp, end = 14.dp)
+                .size(10.dp)
+                .background(dotColor, CircleShape)
+                .border(1.dp, Color(0xAA000000), CircleShape)
+        )
+
         // Sağ Üstte Rakam Girişi ve Kanal Geçiş OSD Göstergesi
         if (typedChannelDigits.isNotEmpty() || channelOsdBannerText != null) {
             val previewNum = typedChannelDigits.toIntOrNull()
@@ -1141,7 +1255,7 @@ fun IsikTvApp() {
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(top = if (isControlsVisible) 76.dp else 24.dp, end = 24.dp)
+                    .padding(top = if (isControlsVisible) 84.dp else 32.dp, end = 24.dp)
                     .background(Color(0xE6121212), RoundedCornerShape(12.dp))
                     .border(2.dp, Color(0xFFE50914), RoundedCornerShape(12.dp))
                     .padding(horizontal = 20.dp, vertical = 12.dp)
@@ -1281,7 +1395,7 @@ fun IsikTvApp() {
                 }
             }
 
-            // Alt Oynatma Kontrolleri (Kumanda Odaklı)
+            // Alt Oynatma Kontrolleri
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1542,7 +1656,6 @@ fun IsikTvApp() {
                                     )
                                     .clickable {
                                         if (activeChannelId == channel.id) {
-                                            // Zaten seçili kanala tekrar OK basılırsa tam ekrana geç
                                             closeDrawerAndRestoreFocus()
                                             isControlsVisible = false
                                         } else {
@@ -1854,7 +1967,7 @@ fun IsikTvApp() {
                         MenuRowButton("Değişiklik Geçmişi (Changelog)") {
                             activeDialog = "changelog"
                         }
-                        MenuRowButton("Hakkında & Sürüm Bilgisi") {
+                        MenuRowButton("Hakkında & Geliştirici Bilgileri") {
                             activeDialog = "about"
                         }
                         MenuRowButton("Uygulamadan Çıkış Yap", isDanger = true) {
@@ -2173,7 +2286,7 @@ fun IsikTvApp() {
             )
         }
 
-        // HAKKINDA SAYFASI
+        // HAKKINDA SAYFASI (Geliştirici Bilgileri En Başta)
         if (activeDialog == "about") {
             AlertDialog(
                 onDismissRequest = { activeDialog = null },
@@ -2181,8 +2294,42 @@ fun IsikTvApp() {
                 title = { Text("Hakkında", color = Color.White, fontWeight = FontWeight.Bold) },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("IŞIK TV", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                        Text("Versiyon: v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})", color = Color(0xFFE50914), fontSize = 14.sp)
+                        // Geliştirici & İletişim Kartı (En Üstte)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(Color(0xFF242424), RoundedCornerShape(10.dp))
+                                .border(1.dp, Color(0xFFE50914), RoundedCornerShape(10.dp))
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "Mehmet IŞIK",
+                                color = Color.White,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Telegram: t.me/incesu571",
+                                color = Color(0xFF64B5F6),
+                                fontSize = 13.sp
+                            )
+                            Text(
+                                text = "E-posta: incesu571@gmail.com",
+                                color = Color(0xFFFFD54F),
+                                fontSize = 13.sp
+                            )
+                        }
+
+                        HorizontalDivider(color = Color.DarkGray)
+
+                        Text("IŞIK TV", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = "Versiyon: v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})",
+                            color = Color(0xFFE50914),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
                         Text(
                             "Android telefonlar ve Google TV / Android TV Box cihazları için geliştirilmiş reklamsız, tam kumanda uyumlu canlı yayın oynatıcısı.",
                             color = Color.LightGray,
@@ -2201,31 +2348,57 @@ fun IsikTvApp() {
             )
         }
 
-        // CHANGELOG SAYFASI
+        // TÜM SÜRÜM GEÇMİŞİ (v1.0 -> v1.8)
         if (activeDialog == "changelog") {
             AlertDialog(
                 onDismissRequest = { activeDialog = null },
                 containerColor = Color(0xFF181818),
-                title = { Text("Değişiklik Geçmişi", color = Color.White, fontWeight = FontWeight.Bold) },
+                title = { Text("Değişiklik Geçmişi (v1.0 - v1.8)", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp) },
                 text = {
                     Column(
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.verticalScroll(rememberScrollState())
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .height(340.dp)
+                            .verticalScroll(rememberScrollState())
                     ) {
-                        Text("v1.7 (Güncel)", color = Color(0xFFE50914), fontWeight = FontWeight.Bold)
-                        Text(
-                            "• Google TV kumandası sol tuş odak iyileştirmesi: Sol ok (veya TV rehber tuşu) ile kanal listesi açıldığında odak otomatik olarak aktif kanala geçer\n" +
-                            "• Liste içinde Yukarı/Aşağı oklarla gezinme, OK tuşuyla kanalı açma ve tekrar OK ile tam ekrana geçme\n" +
-                            "• Tam ekranda Sağ ok tuşu ile üst kontrol barına ve Ayarlar menüsüne doğrudan odaklanma",
-                            color = Color.LightGray,
-                            fontSize = 13.sp
+                        ChangelogEntry(
+                            version = "v1.8 (Güncel)",
+                            isCurrent = true,
+                            notes = "• Sağ üst köşeye minimal bağlantı hızı durum noktası eklendi (Yeşil: İyi, Sarı: Orta/Yükleniyor, Kırmızı: Düşük/Kopuk)\n" +
+                                    "• Hızlı ilk kare açılışı (600ms tampon) ve Show TV için otomatik yedek sunucu geçişi eklendi\n" +
+                                    "• Hakkında bölümüne geliştirici iletişim bilgileri ve tüm sürüm geçmişi eklendi"
                         )
-                        HorizontalDivider(color = Color.DarkGray)
-                        Text("v1.6", color = Color.White, fontWeight = FontWeight.Bold)
-                        Text(
-                            "• TV Box D-Pad kumanda odak düzeltmesi ve 0-9 rakam tuşlarıyla kanal numarası girme.",
-                            color = Color.Gray,
-                            fontSize = 13.sp
+                        ChangelogEntry(
+                            version = "v1.7",
+                            notes = "• Google TV kumandası sol yön tuşu ve TV rehber tuşuyla kanal listesi açıldığında odağın doğrudan aktif kanala geçmesi sağlandı"
+                        )
+                        ChangelogEntry(
+                            version = "v1.6",
+                            notes = "• TV Box D-Pad kumanda odak düzeltmesi: Üst/alt kontrol barı ve tüm menü butonlarına kumandayla erişim"
+                        )
+                        ChangelogEntry(
+                            version = "v1.5",
+                            notes = "• Hem CH+/CH- hem de tam ekranda Yukarı/Aşağı ok ile kanal değiştirme, 0-9 rakam tuşlarıyla kanal numarası girme ve OSD kanal kutusu"
+                        )
+                        ChangelogEntry(
+                            version = "v1.4",
+                            notes = "• Kendi kendini güncelleyen 'Türkiye (Güncel)' varsayılan listesi, çift kademeli yedekleme, açılış listesi tercihi ve otomatik yeni sürüm uyarısı"
+                        )
+                        ChangelogEntry(
+                            version = "v1.3",
+                            notes = "• Çoklu M3U listesi yöneticisi, 4 haneli PIN şifre koruması ve Türksat standart kanal sıralaması"
+                        )
+                        ChangelogEntry(
+                            version = "v1.2",
+                            notes = "• Favori kanallar sekmesi, kanal adı düzenleme, manuel kanal sıralama, harici oynatıcı (VLC/MX) ve çıkış onayı"
+                        )
+                        ChangelogEntry(
+                            version = "v1.1",
+                            notes = "• Dokunmatik ekran sol taraftan parlaklık, sağ taraftan pürüzsüz ses ayarı ve ekran yönü (Oto/Yatay/Dikey) kilidi"
+                        )
+                        ChangelogEntry(
+                            version = "v1.0",
+                            notes = "• IŞIK TV ilk sürüm: Media3 ExoPlayer altyapısı ile reklamsız canlı yayın oynatma ve temel Türksat ulusal kanal listesi"
                         )
                     }
                 },
@@ -2238,6 +2411,29 @@ fun IsikTvApp() {
                 }
             )
         }
+    }
+}
+
+@Composable
+fun ChangelogEntry(version: String, notes: String, isCurrent: Boolean = false) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(if (isCurrent) Color(0xFF261618) else Color(0xFF202020), RoundedCornerShape(8.dp))
+            .padding(10.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Text(
+            text = version,
+            color = if (isCurrent) Color(0xFFE50914) else Color.White,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Bold
+        )
+        Text(
+            text = notes,
+            color = if (isCurrent) Color.LightGray else Color.Gray,
+            fontSize = 12.sp
+        )
     }
 }
 
