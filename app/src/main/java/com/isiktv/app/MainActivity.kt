@@ -22,6 +22,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -34,9 +35,11 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -52,6 +55,7 @@ import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -89,7 +93,6 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-// Türksat Standart Sıralama Listesi
 val TURKSAT_EXACT_ORDER = listOf(
     "trt 1", "trt1",
     "atv",
@@ -148,7 +151,6 @@ val TURKSAT_EXACT_ORDER = listOf(
     "trt eba"
 )
 
-// Görünen kanal adından (1080p), [Geo-blocked], [Not 24/7] gibi etiketleri temizle
 fun cleanDisplayChannelName(rawName: String): String {
     var s = rawName
     s = s.replace(Regex("\\([^)]*\\)"), " ")
@@ -195,7 +197,6 @@ fun sortByTurksat(list: List<TvChannel>): List<TvChannel> {
     )
 }
 
-// İnternet kesintisi veya sunucu erişim hatası için çift kademeli yerleşik yedek liste
 fun getFallbackChannels(): List<TvChannel> = listOf(
     TvChannel("fb_1", "TRT 1", "https://tv-trt1.medya.trt.com.tr/master.m3u8", "Ulusal"),
     TvChannel("fb_2", "ATV", "https://trkvz-live.ercdn.net/atvhd/atvhd.m3u8", "Ulusal"),
@@ -275,7 +276,6 @@ fun parseM3uContent(content: String, prefixId: String, existingFavorites: Set<St
         } else if (!line.startsWith("#") && (line.startsWith("http://") || line.startsWith("https://"))) {
             val cleanName = currentName ?: "Kanal ${result.size + 1}"
             val normKey = normalizeChannelNameForSort(cleanName)
-            // Aynı kanalın mükerrer düşük çözünürlüklü kopyalarını önle, ilk temiz kaydı al
             if (normKey.isNotEmpty() && !seenNames.contains(normKey)) {
                 seenNames.add(normKey)
                 result.add(
@@ -315,11 +315,11 @@ fun saveSourcesToPrefs(prefs: android.content.SharedPreferences, sources: List<M
         obj.put("channels", chArr)
         arr.put(obj)
     }
-    prefs.edit().putString("m3u_sources_v14", arr.toString()).apply()
+    prefs.edit().putString("m3u_sources_v15", arr.toString()).apply()
 }
 
 fun loadSourcesFromPrefs(prefs: android.content.SharedPreferences): List<M3uSource> {
-    val raw = prefs.getString("m3u_sources_v14", null)
+    val raw = prefs.getString("m3u_sources_v15", null) ?: prefs.getString("m3u_sources_v14", null)
     if (raw == null) {
         return listOf(
             M3uSource(
@@ -368,6 +368,20 @@ fun loadSourcesFromPrefs(prefs: android.content.SharedPreferences): List<M3uSour
     }
 }
 
+fun keyCodeToDigit(keyCode: Int): String? = when (keyCode) {
+    KeyEvent.KEYCODE_0, KeyEvent.KEYCODE_NUMPAD_0 -> "0"
+    KeyEvent.KEYCODE_1, KeyEvent.KEYCODE_NUMPAD_1 -> "1"
+    KeyEvent.KEYCODE_2, KeyEvent.KEYCODE_NUMPAD_2 -> "2"
+    KeyEvent.KEYCODE_3, KeyEvent.KEYCODE_NUMPAD_3 -> "3"
+    KeyEvent.KEYCODE_4, KeyEvent.KEYCODE_NUMPAD_4 -> "4"
+    KeyEvent.KEYCODE_5, KeyEvent.KEYCODE_NUMPAD_5 -> "5"
+    KeyEvent.KEYCODE_6, KeyEvent.KEYCODE_NUMPAD_6 -> "6"
+    KeyEvent.KEYCODE_7, KeyEvent.KEYCODE_NUMPAD_7 -> "7"
+    KeyEvent.KEYCODE_8, KeyEvent.KEYCODE_NUMPAD_8 -> "8"
+    KeyEvent.KEYCODE_9, KeyEvent.KEYCODE_NUMPAD_9 -> "9"
+    else -> null
+}
+
 @Composable
 fun IsikTvApp() {
     val context = LocalContext.current
@@ -375,6 +389,8 @@ fun IsikTvApp() {
     val scope = rememberCoroutineScope()
     val prefs = remember { context.getSharedPreferences("isik_tv_prefs", Context.MODE_PRIVATE) }
     val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
+    val rootFocusRequester = remember { FocusRequester() }
+    val channelListState = rememberLazyListState()
 
     var sources by remember { mutableStateOf(loadSourcesFromPrefs(prefs)) }
     var startupSourceId by remember { mutableStateOf(prefs.getString("startup_source_id", "src_default") ?: "src_default") }
@@ -387,6 +403,10 @@ fun IsikTvApp() {
     var unlockedSourceIds by remember { mutableStateOf(setOf<String>()) }
     var showOnlyFavorites by remember { mutableStateOf(false) }
     var syncStatusBadge by remember { mutableStateOf("Canlı Liste") }
+
+    // Kumanda Rakam Tuşu (Manuel Kanal Numarası) State'leri
+    var typedChannelDigits by remember { mutableStateOf("") }
+    var channelOsdBannerText by remember { mutableStateOf<String?>(null) }
 
     // Uygulama Güncelleme Uyarısı State'leri
     var availableUpdateVersion by remember { mutableStateOf<String?>(null) }
@@ -457,6 +477,65 @@ fun IsikTvApp() {
     var updateStatus by remember { mutableStateOf("Sürüm kontrol ediliyor...") }
     var latestReleaseUrl by remember { mutableStateOf<String?>(null) }
 
+    fun jumpToChannelNumber(number1Based: Int) {
+        if (displayedChannels.isEmpty()) return
+        val targetIndex = number1Based - 1
+        if (targetIndex in displayedChannels.indices) {
+            val targetChannel = displayedChannels[targetIndex]
+            activeChannelId = targetChannel.id
+            channelOsdBannerText = "${number1Based}. ${targetChannel.name}"
+            scope.launch {
+                if (isChannelDrawerOpen) {
+                    channelListState.animateScrollToItem(targetIndex)
+                }
+            }
+        } else {
+            Toast.makeText(context, "Kanal $number1Based bulunamadı (Toplam: ${displayedChannels.size})", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun switchToNextChannel() {
+        if (displayedChannels.isEmpty()) return
+        val nextIdx = (selectedIndex + 1) % displayedChannels.size
+        val nextCh = displayedChannels[nextIdx]
+        activeChannelId = nextCh.id
+        channelOsdBannerText = "${nextIdx + 1}. ${nextCh.name}"
+        if (isChannelDrawerOpen) {
+            scope.launch { channelListState.animateScrollToItem(nextIdx) }
+        }
+    }
+
+    fun switchToPreviousChannel() {
+        if (displayedChannels.isEmpty()) return
+        val prevIdx = if (selectedIndex - 1 < 0) displayedChannels.size - 1 else selectedIndex - 1
+        val prevCh = displayedChannels[prevIdx]
+        activeChannelId = prevCh.id
+        channelOsdBannerText = "${prevIdx + 1}. ${prevCh.name}"
+        if (isChannelDrawerOpen) {
+            scope.launch { channelListState.animateScrollToItem(prevIdx) }
+        }
+    }
+
+    // Rakam tuşlandıktan 1.5 saniye sonra otomatik kanala geç
+    LaunchedEffect(typedChannelDigits) {
+        if (typedChannelDigits.isNotEmpty()) {
+            delay(1500)
+            val num = typedChannelDigits.toIntOrNull()
+            typedChannelDigits = ""
+            if (num != null && num > 0) {
+                jumpToChannelNumber(num)
+            }
+        }
+    }
+
+    // OSD kanal bilgi kutusunu 2.5 saniye sonra gizle
+    LaunchedEffect(channelOsdBannerText) {
+        if (channelOsdBannerText != null) {
+            delay(2500)
+            channelOsdBannerText = null
+        }
+    }
+
     fun updateSources(newSources: List<M3uSource>) {
         sources = newSources
         saveSourcesToPrefs(prefs, newSources)
@@ -494,7 +573,6 @@ fun IsikTvApp() {
         }
     }
 
-    // 1. Kendi Kendini Güncelleyen "Türkiye (Güncel)" + Çift Kademeli Yedekleme
     suspend fun syncDefaultTurkeySource(silent: Boolean = true) {
         val defSrc = sources.find { it.id == "src_default" } ?: return
         val targetUrl = defSrc.url.ifBlank { LIVE_TURKEY_M3U_URL }
@@ -524,7 +602,6 @@ fun IsikTvApp() {
                     Toast.makeText(context, "Türkiye listesi güncellendi (${freshChannels.size} kanal)", Toast.LENGTH_SHORT).show()
                 }
             } else {
-                // Sunucu boş dönerse yerleşik yedek listeye düş
                 val fallback = if (defSrc.channels.isNotEmpty()) defSrc.channels else getFallbackChannels()
                 val updated = sources.map {
                     if (it.id == "src_default") it.copy(channels = fallback) else it
@@ -533,7 +610,6 @@ fun IsikTvApp() {
                 syncStatusBadge = "Yedek Liste"
             }
         } catch (e: Exception) {
-            // İnternet yoksa veya iptv-org sunucusuna erişilemiyorsa yerleşik yedek listeyi koru
             val fallback = if (defSrc.channels.isNotEmpty()) defSrc.channels else getFallbackChannels()
             val updated = sources.map {
                 if (it.id == "src_default") it.copy(channels = fallback) else it
@@ -548,7 +624,6 @@ fun IsikTvApp() {
         }
     }
 
-    // 2. GitHub Releases Üzerinden Otomatik Güncelleme Kontrolü
     suspend fun checkGitHubUpdate(showPopupIfNew: Boolean = false) {
         updateStatus = "GitHub kontrol ediliyor..."
         try {
@@ -570,7 +645,6 @@ fun IsikTvApp() {
                 val bodyText = json.optString("body", "Yeni sürüm iyileştirmeleri ve hata düzeltmeleri.")
                 var downloadUrl = json.optString("html_url", "https://github.com/mmsuveren-ctrl/ISIK-TV/releases")
 
-                // Doğrudan APK asset linki varsa onu al
                 val assets = json.optJSONArray("assets")
                 if (assets != null) {
                     for (i in 0 until assets.length()) {
@@ -605,9 +679,12 @@ fun IsikTvApp() {
         }
     }
 
-    // Açılışta otomatik çalıştır: Ekran yönü + Canlı Türkiye M3U çekimi + Yeni sürüm kontrolü
     LaunchedEffect(Unit) {
         applyOrientation(orientationMode)
+        try {
+            rootFocusRequester.requestFocus()
+        } catch (_: Exception) {
+        }
         launch { syncDefaultTurkeySource(silent = true) }
         launch { checkGitHubUpdate(showPopupIfNew = true) }
     }
@@ -767,6 +844,7 @@ fun IsikTvApp() {
 
     BackHandler(enabled = true) {
         when {
+            typedChannelDigits.isNotEmpty() -> typedChannelDigits = ""
             showUpdatePopup -> showUpdatePopup = false
             pendingUnlockSource != null -> pendingUnlockSource = null
             editingChannel != null -> editingChannel = null
@@ -777,13 +855,57 @@ fun IsikTvApp() {
         }
     }
 
+    val isAnyModalOpen = activeDialog != null || pendingUnlockSource != null || editingChannel != null || showUpdatePopup
+
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(Color.Black)
-            .onKeyEvent { event ->
+            .focusRequester(rootFocusRequester)
+            .focusable()
+            .onPreviewKeyEvent { event ->
+                if (isAnyModalOpen) return@onPreviewKeyEvent false
                 if (event.nativeKeyEvent.action == KeyEvent.ACTION_DOWN) {
-                    when (event.nativeKeyEvent.keyCode) {
+                    val code = event.nativeKeyEvent.keyCode
+
+                    // 1. Rakam tuşlarıyla manuel kanal numarası girme (0-9)
+                    val digit = keyCodeToDigit(code)
+                    if (digit != null) {
+                        if (typedChannelDigits.length < 4) {
+                            typedChannelDigits += digit
+                        } else {
+                            typedChannelDigits = digit
+                        }
+                        return@onPreviewKeyEvent true
+                    }
+
+                    when (code) {
+                        // 2. Özel CH+ / CH- / PageUp / PageDown tuşları (Her durumda kanal değiştirir)
+                        KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_PAGE_UP -> {
+                            switchToNextChannel()
+                            true
+                        }
+                        KeyEvent.KEYCODE_CHANNEL_DOWN, KeyEvent.KEYCODE_PAGE_DOWN -> {
+                            switchToPreviousChannel()
+                            true
+                        }
+
+                        // 3. Standart Yukarı / Aşağı Ok Tuşları:
+                        // Kanal listesi kapalıyken kanal değiştirir; liste açıkken listede gezinmeye izin verir
+                        KeyEvent.KEYCODE_DPAD_UP -> {
+                            if (!isChannelDrawerOpen && !isControlsVisible) {
+                                switchToPreviousChannel()
+                                true
+                            } else false
+                        }
+                        KeyEvent.KEYCODE_DPAD_DOWN -> {
+                            if (!isChannelDrawerOpen && !isControlsVisible) {
+                                switchToNextChannel()
+                                true
+                            } else false
+                        }
+
+                        // 4. Sol / Sağ Yön Tuşları (Kanal listesini aç / kapat)
                         KeyEvent.KEYCODE_DPAD_RIGHT -> {
                             if (isChannelDrawerOpen) {
                                 isChannelDrawerOpen = false
@@ -791,23 +913,32 @@ fun IsikTvApp() {
                             } else false
                         }
                         KeyEvent.KEYCODE_DPAD_LEFT -> {
-                            if (!isChannelDrawerOpen && activeDialog == null) {
+                            if (!isChannelDrawerOpen) {
                                 isChannelDrawerOpen = true
                                 true
                             } else false
                         }
-                        KeyEvent.KEYCODE_CHANNEL_UP -> {
-                            if (displayedChannels.isNotEmpty()) {
-                                val nextIdx = (selectedIndex + 1) % displayedChannels.size
-                                activeChannelId = displayedChannels[nextIdx].id
+
+                        // 5. OK / Enter Tuşu: Rakam girildiyse hemen o kanala geç; değilse kontrolleri aç/kapat
+                        KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
+                            if (typedChannelDigits.isNotEmpty()) {
+                                val num = typedChannelDigits.toIntOrNull()
+                                typedChannelDigits = ""
+                                if (num != null && num > 0) {
+                                    jumpToChannelNumber(num)
+                                }
+                                true
+                            } else if (!isChannelDrawerOpen) {
+                                isControlsVisible = !isControlsVisible
+                                true
+                            } else {
+                                false
                             }
-                            true
                         }
-                        KeyEvent.KEYCODE_CHANNEL_DOWN -> {
-                            if (displayedChannels.isNotEmpty()) {
-                                val prevIdx = if (selectedIndex - 1 < 0) displayedChannels.size - 1 else selectedIndex - 1
-                                activeChannelId = displayedChannels[prevIdx].id
-                            }
+
+                        // 6. TV Kumandası Menü Tuşu
+                        KeyEvent.KEYCODE_MENU -> {
+                            activeDialog = "menu"
                             true
                         }
                         else -> false
@@ -847,6 +978,49 @@ fun IsikTvApp() {
             modifier = Modifier.fillMaxSize()
         )
 
+        // Sağ Üstte Rakam Girişi ve Kanal Geçiş OSD Göstergesi
+        if (typedChannelDigits.isNotEmpty() || channelOsdBannerText != null) {
+            val previewNum = typedChannelDigits.toIntOrNull()
+            val previewChannel = if (previewNum != null && previewNum in 1..displayedChannels.size) {
+                displayedChannels[previewNum - 1].name
+            } else null
+
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = if (isControlsVisible) 76.dp else 24.dp, end = 24.dp)
+                    .background(Color(0xE6121212), RoundedCornerShape(12.dp))
+                    .border(2.dp, Color(0xFFE50914), RoundedCornerShape(12.dp))
+                    .padding(horizontal = 20.dp, vertical = 12.dp)
+            ) {
+                if (typedChannelDigits.isNotEmpty()) {
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(
+                            text = "CH $typedChannelDigits",
+                            color = Color(0xFFFFD54F),
+                            fontSize = 26.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        if (previewChannel != null) {
+                            Text(
+                                text = previewChannel,
+                                color = Color.White,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+                } else if (channelOsdBannerText != null) {
+                    Text(
+                        text = channelOsdBannerText!!,
+                        color = Color.White,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+
         // Ses / Parlaklık Kaydırma Göstergesi
         if (gestureIndicatorText != null) {
             Box(
@@ -885,7 +1059,7 @@ fun IsikTvApp() {
                     Spacer(modifier = Modifier.width(6.dp))
                     Column {
                         Text(
-                            text = currentChannel?.name ?: "IŞIK TV",
+                            text = "${selectedIndex + 1}. ${currentChannel?.name ?: "IŞIK TV"}",
                             color = Color.White,
                             fontSize = 16.sp,
                             fontWeight = FontWeight.Bold,
@@ -955,12 +1129,7 @@ fun IsikTvApp() {
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(onClick = {
-                        if (displayedChannels.isNotEmpty()) {
-                            val prevIdx = if (selectedIndex - 1 < 0) displayedChannels.size - 1 else selectedIndex - 1
-                            activeChannelId = displayedChannels[prevIdx].id
-                        }
-                    }) {
+                    IconButton(onClick = { switchToPreviousChannel() }) {
                         Icon(Icons.Default.SkipPrevious, contentDescription = "Önceki Kanal", tint = Color.White)
                     }
 
@@ -1000,12 +1169,7 @@ fun IsikTvApp() {
                         Icon(Icons.Default.BrightnessMedium, contentDescription = "Parlaklık", tint = Color.White)
                     }
 
-                    IconButton(onClick = {
-                        if (displayedChannels.isNotEmpty()) {
-                            val nextIdx = (selectedIndex + 1) % displayedChannels.size
-                            activeChannelId = displayedChannels[nextIdx].id
-                        }
-                    }) {
+                    IconButton(onClick = { switchToNextChannel() }) {
                         Icon(Icons.Default.SkipNext, contentDescription = "Sonraki Kanal", tint = Color.White)
                     }
                 }
@@ -1162,6 +1326,7 @@ fun IsikTvApp() {
                     }
                 } else {
                     LazyColumn(
+                        state = channelListState,
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
@@ -1670,7 +1835,7 @@ fun IsikTvApp() {
             )
         }
 
-        // AYARLAR SAYFASI (Açılışta Varsayılan Liste + Ekran Yönü + Sürüm Kontrolü)
+        // AYARLAR SAYFASI
         if (activeDialog == "settings") {
             AlertDialog(
                 onDismissRequest = { activeDialog = null },
@@ -1776,7 +1941,7 @@ fun IsikTvApp() {
                         Text("IŞIK TV", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                         Text("Versiyon: v${BuildConfig.VERSION_NAME} (Build ${BuildConfig.VERSION_CODE})", color = Color(0xFFE50914), fontSize = 14.sp)
                         Text(
-                            "Android telefonlar ve Google TV / Android TV cihazları için geliştirilmiş reklamsız, kendi kendini güncelleyen, çoklu M3U ve PIN korumalı canlı yayın oynatıcısı.",
+                            "Android telefonlar ve Google TV / Android TV Box cihazları için geliştirilmiş reklamsız, tam kumanda uyumlu canlı yayın oynatıcısı.",
                             color = Color.LightGray,
                             fontSize = 13.sp
                         )
@@ -1802,19 +1967,19 @@ fun IsikTvApp() {
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.verticalScroll(rememberScrollState())
                     ) {
-                        Text("v1.4 (Güncel)", color = Color(0xFFE50914), fontWeight = FontWeight.Bold)
+                        Text("v1.5 (Güncel)", color = Color(0xFFE50914), fontWeight = FontWeight.Bold)
                         Text(
-                            "• Kendi Kendini Güncelleyen 'Türkiye (Güncel)' varsayılan listesi: Açılışta canlı kaynak çekilir, (1080p)/[Geo-blocked] etiketleri temizlenir ve Türksat sırasına dizilir\n" +
-                            "• Çift kademeli yedekleme: İnternet veya sunucu kesintisinde otomatik olarak yerleşik yedek listeye geçer\n" +
-                            "• Ayarlar menüsüne 'Açılışta Varsayılan Liste' tercihi eklendi\n" +
-                            "• Uygulama açılışında yeni sürüm bulunduğunda otomatik 'Yeni Güncelleme Var' uyarı penceresi eklendi",
+                            "• TV Box & Android TV kumanda tam desteği: Hem CH+/CH- tuşları hem de Yukarı/Aşağı ok tuşlarıyla kanal değiştirme\n" +
+                            "• Manuel kanal numarası girme (0-9 rakam tuşlarıyla örn. 23 tuşlayarak 23. kanala doğrudan geçiş)\n" +
+                            "• Sağ üst köşede CH numarası ve kanal adı OSD bilgi kutusu\n" +
+                            "• Kumanda OK ve Menü tuşu kısayolları",
                             color = Color.LightGray,
                             fontSize = 13.sp
                         )
                         HorizontalDivider(color = Color.DarkGray)
-                        Text("v1.3", color = Color.White, fontWeight = FontWeight.Bold)
+                        Text("v1.4", color = Color.White, fontWeight = FontWeight.Bold)
                         Text(
-                            "• Çoklu M3U Yöneticisi, PIN korumalı listeler, Türksat sıralaması ve açık spor kanalları.",
+                            "• Kendi kendini güncelleyen 'Türkiye (Güncel)' varsayılan listesi, çift kademeli yedekleme ve açılış listesi tercihi.",
                             color = Color.Gray,
                             fontSize = 13.sp
                         )
