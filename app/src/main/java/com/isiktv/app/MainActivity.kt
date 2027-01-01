@@ -39,6 +39,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -46,6 +47,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -315,11 +317,13 @@ fun saveSourcesToPrefs(prefs: android.content.SharedPreferences, sources: List<M
         obj.put("channels", chArr)
         arr.put(obj)
     }
-    prefs.edit().putString("m3u_sources_v15", arr.toString()).apply()
+    prefs.edit().putString("m3u_sources_v16", arr.toString()).apply()
 }
 
 fun loadSourcesFromPrefs(prefs: android.content.SharedPreferences): List<M3uSource> {
-    val raw = prefs.getString("m3u_sources_v15", null) ?: prefs.getString("m3u_sources_v14", null)
+    val raw = prefs.getString("m3u_sources_v16", null)
+        ?: prefs.getString("m3u_sources_v15", null)
+        ?: prefs.getString("m3u_sources_v14", null)
     if (raw == null) {
         return listOf(
             M3uSource(
@@ -382,6 +386,86 @@ fun keyCodeToDigit(keyCode: Int): String? = when (keyCode) {
     else -> null
 }
 
+// TV Kumandası (D-Pad) Odaklanabilir İkon Butonu
+@Composable
+fun TvFocusableIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    tint: Color = Color.White,
+    bgColor: Color = Color.Transparent,
+    size: Dp = 38.dp,
+    iconSize: Dp = 20.dp,
+    focusRequester: FocusRequester? = null,
+    onClick: () -> Unit
+) {
+    var isFocused by remember { mutableStateOf(false) }
+    val baseMod = if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier
+    Box(
+        modifier = baseMod
+            .size(size)
+            .onFocusChanged { isFocused = it.isFocused }
+            .focusable()
+            .background(
+                color = if (isFocused) Color(0xFFE50914) else bgColor,
+                shape = CircleShape
+            )
+            .border(
+                width = if (isFocused) 2.dp else 0.dp,
+                color = Color.White,
+                shape = CircleShape
+            )
+            .clickable { onClick() },
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = if (isFocused) Color.White else tint,
+            modifier = Modifier.size(iconSize)
+        )
+    }
+}
+
+// TV Kumandası Odaklanabilir Metin Butonu
+@Composable
+fun TvFocusableActionButton(
+    text: String,
+    containerColor: Color = Color(0xFF2C2C2C),
+    textColor: Color = Color.White,
+    modifier: Modifier = Modifier,
+    focusRequester: FocusRequester? = null,
+    onClick: () -> Unit
+) {
+    var isFocused by remember { mutableStateOf(false) }
+    val baseMod = if (focusRequester != null) modifier.focusRequester(focusRequester) else modifier
+    Box(
+        modifier = baseMod
+            .onFocusChanged { isFocused = it.isFocused }
+            .focusable()
+            .background(
+                color = if (isFocused) Color(0xFFE50914) else containerColor,
+                shape = RoundedCornerShape(8.dp)
+            )
+            .border(
+                width = if (isFocused) 2.dp else 0.dp,
+                color = Color.White,
+                shape = RoundedCornerShape(8.dp)
+            )
+            .clickable { onClick() }
+            .padding(horizontal = 12.dp, vertical = 9.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text = text,
+            color = if (isFocused) Color.White else textColor,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            softWrap = false
+        )
+    }
+}
+
 @Composable
 fun IsikTvApp() {
     val context = LocalContext.current
@@ -389,7 +473,14 @@ fun IsikTvApp() {
     val scope = rememberCoroutineScope()
     val prefs = remember { context.getSharedPreferences("isik_tv_prefs", Context.MODE_PRIVATE) }
     val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
+
     val rootFocusRequester = remember { FocusRequester() }
+    val settingsButtonFocusRequester = remember { FocusRequester() }
+    val menuFirstItemFocusRequester = remember { FocusRequester() }
+    val settingsFirstItemFocusRequester = remember { FocusRequester() }
+    val m3uFirstItemFocusRequester = remember { FocusRequester() }
+    val editFirstItemFocusRequester = remember { FocusRequester() }
+    val exitConfirmFocusRequester = remember { FocusRequester() }
     val channelListState = rememberLazyListState()
 
     var sources by remember { mutableStateOf(loadSourcesFromPrefs(prefs)) }
@@ -404,11 +495,9 @@ fun IsikTvApp() {
     var showOnlyFavorites by remember { mutableStateOf(false) }
     var syncStatusBadge by remember { mutableStateOf("Canlı Liste") }
 
-    // Kumanda Rakam Tuşu (Manuel Kanal Numarası) State'leri
     var typedChannelDigits by remember { mutableStateOf("") }
     var channelOsdBannerText by remember { mutableStateOf<String?>(null) }
 
-    // Uygulama Güncelleme Uyarısı State'leri
     var availableUpdateVersion by remember { mutableStateOf<String?>(null) }
     var availableUpdateUrl by remember { mutableStateOf<String?>(null) }
     var availableUpdateNotes by remember { mutableStateOf("") }
@@ -477,6 +566,21 @@ fun IsikTvApp() {
     var updateStatus by remember { mutableStateOf("Sürüm kontrol ediliyor...") }
     var latestReleaseUrl by remember { mutableStateOf<String?>(null) }
 
+    // Dialog açıldığında kumanda odağını otomatik olarak ilgili pencereye taşı
+    LaunchedEffect(activeDialog) {
+        delay(80)
+        try {
+            when (activeDialog) {
+                "menu" -> menuFirstItemFocusRequester.requestFocus()
+                "settings" -> settingsFirstItemFocusRequester.requestFocus()
+                "m3u_manager" -> m3uFirstItemFocusRequester.requestFocus()
+                "edit_channels" -> editFirstItemFocusRequester.requestFocus()
+                "exit_confirm" -> exitConfirmFocusRequester.requestFocus()
+            }
+        } catch (_: Exception) {
+        }
+    }
+
     fun jumpToChannelNumber(number1Based: Int) {
         if (displayedChannels.isEmpty()) return
         val targetIndex = number1Based - 1
@@ -516,7 +620,6 @@ fun IsikTvApp() {
         }
     }
 
-    // Rakam tuşlandıktan 1.5 saniye sonra otomatik kanala geç
     LaunchedEffect(typedChannelDigits) {
         if (typedChannelDigits.isNotEmpty()) {
             delay(1500)
@@ -528,7 +631,6 @@ fun IsikTvApp() {
         }
     }
 
-    // OSD kanal bilgi kutusunu 2.5 saniye sonra gizle
     LaunchedEffect(channelOsdBannerText) {
         if (channelOsdBannerText != null) {
             delay(2500)
@@ -868,7 +970,6 @@ fun IsikTvApp() {
                 if (event.nativeKeyEvent.action == KeyEvent.ACTION_DOWN) {
                     val code = event.nativeKeyEvent.keyCode
 
-                    // 1. Rakam tuşlarıyla manuel kanal numarası girme (0-9)
                     val digit = keyCodeToDigit(code)
                     if (digit != null) {
                         if (typedChannelDigits.length < 4) {
@@ -880,7 +981,6 @@ fun IsikTvApp() {
                     }
 
                     when (code) {
-                        // 2. Özel CH+ / CH- / PageUp / PageDown tuşları (Her durumda kanal değiştirir)
                         KeyEvent.KEYCODE_CHANNEL_UP, KeyEvent.KEYCODE_PAGE_UP -> {
                             switchToNextChannel()
                             true
@@ -889,9 +989,6 @@ fun IsikTvApp() {
                             switchToPreviousChannel()
                             true
                         }
-
-                        // 3. Standart Yukarı / Aşağı Ok Tuşları:
-                        // Kanal listesi kapalıyken kanal değiştirir; liste açıkken listede gezinmeye izin verir
                         KeyEvent.KEYCODE_DPAD_UP -> {
                             if (!isChannelDrawerOpen && !isControlsVisible) {
                                 switchToPreviousChannel()
@@ -904,22 +1001,18 @@ fun IsikTvApp() {
                                 true
                             } else false
                         }
-
-                        // 4. Sol / Sağ Yön Tuşları (Kanal listesini aç / kapat)
                         KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                            if (isChannelDrawerOpen) {
+                            if (isChannelDrawerOpen && !isControlsVisible) {
                                 isChannelDrawerOpen = false
                                 true
                             } else false
                         }
                         KeyEvent.KEYCODE_DPAD_LEFT -> {
-                            if (!isChannelDrawerOpen) {
+                            if (!isChannelDrawerOpen && !isControlsVisible) {
                                 isChannelDrawerOpen = true
                                 true
                             } else false
                         }
-
-                        // 5. OK / Enter Tuşu: Rakam girildiyse hemen o kanala geç; değilse kontrolleri aç/kapat
                         KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
                             if (typedChannelDigits.isNotEmpty()) {
                                 val num = typedChannelDigits.toIntOrNull()
@@ -928,15 +1021,17 @@ fun IsikTvApp() {
                                     jumpToChannelNumber(num)
                                 }
                                 true
-                            } else if (!isChannelDrawerOpen) {
-                                isControlsVisible = !isControlsVisible
+                            } else if (!isChannelDrawerOpen && !isControlsVisible) {
+                                isControlsVisible = true
+                                scope.launch {
+                                    delay(60)
+                                    try { settingsButtonFocusRequester.requestFocus() } catch (_: Exception) {}
+                                }
                                 true
                             } else {
                                 false
                             }
                         }
-
-                        // 6. TV Kumandası Menü Tuşu
                         KeyEvent.KEYCODE_MENU -> {
                             activeDialog = "menu"
                             true
@@ -1038,13 +1133,13 @@ fun IsikTvApp() {
             }
         }
 
-        // Üst Bilgi ve Kontrol Çubuğu
+        // Üst Bilgi ve Kumanda Odaklı Kontrol Çubuğu
         if (isControlsVisible) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .align(Alignment.TopCenter)
-                    .background(Color(0xCC0A0A0A))
+                    .background(Color(0xD90A0A0A))
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
@@ -1053,10 +1148,12 @@ fun IsikTvApp() {
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.weight(1f)
                 ) {
-                    IconButton(onClick = { isChannelDrawerOpen = !isChannelDrawerOpen }) {
-                        Icon(Icons.Default.List, contentDescription = "Kanal Listesi", tint = Color.White)
-                    }
-                    Spacer(modifier = Modifier.width(6.dp))
+                    TvFocusableIconButton(
+                        icon = Icons.Default.List,
+                        contentDescription = "Kanal Listesi",
+                        onClick = { isChannelDrawerOpen = !isChannelDrawerOpen }
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
                     Column {
                         Text(
                             text = "${selectedIndex + 1}. ${currentChannel?.name ?: "IŞIK TV"}",
@@ -1076,20 +1173,23 @@ fun IsikTvApp() {
                     }
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (currentChannel != null) {
-                        IconButton(onClick = { toggleFavorite(currentChannel.id) }) {
-                            Icon(
-                                imageVector = if (currentChannel.isFavorite) Icons.Filled.Star else Icons.Outlined.StarOutline,
-                                contentDescription = "Favori",
-                                tint = if (currentChannel.isFavorite) Color(0xFFFFD54F) else Color.White
-                            )
-                        }
+                        TvFocusableIconButton(
+                            icon = if (currentChannel.isFavorite) Icons.Filled.Star else Icons.Outlined.StarOutline,
+                            contentDescription = "Favori",
+                            tint = if (currentChannel.isFavorite) Color(0xFFFFD54F) else Color.White,
+                            onClick = { toggleFavorite(currentChannel.id) }
+                        )
                     }
-                    IconButton(onClick = { currentChannel?.let { openInExternalPlayer(it) } }) {
-                        Icon(Icons.Default.OpenInNew, contentDescription = "Harici Oynatıcı", tint = Color.White)
-                    }
-                    IconButton(
+                    TvFocusableIconButton(
+                        icon = Icons.Default.OpenInNew,
+                        contentDescription = "Harici Oynatıcı",
+                        onClick = { currentChannel?.let { openInExternalPlayer(it) } }
+                    )
+                    TvFocusableIconButton(
+                        icon = Icons.Default.ScreenRotation,
+                        contentDescription = "Ekran Döndür",
                         onClick = {
                             val nextMode = when (orientationMode) {
                                 "auto" -> "landscape"
@@ -1104,24 +1204,28 @@ fun IsikTvApp() {
                             }
                             Toast.makeText(context, label, Toast.LENGTH_SHORT).show()
                         }
-                    ) {
-                        Icon(Icons.Default.ScreenRotation, contentDescription = "Ekran Döndür", tint = Color.White)
-                    }
-                    IconButton(onClick = { activeDialog = "menu" }) {
-                        Icon(Icons.Default.Settings, contentDescription = "Menü", tint = Color.White)
-                    }
-                    IconButton(onClick = { activeDialog = "exit_confirm" }) {
-                        Icon(Icons.Default.PowerSettingsNew, contentDescription = "Çıkış", tint = Color(0xFFFF5252))
-                    }
+                    )
+                    TvFocusableIconButton(
+                        icon = Icons.Default.Settings,
+                        contentDescription = "Menü ve Ayarlar",
+                        focusRequester = settingsButtonFocusRequester,
+                        onClick = { activeDialog = "menu" }
+                    )
+                    TvFocusableIconButton(
+                        icon = Icons.Default.PowerSettingsNew,
+                        contentDescription = "Çıkış",
+                        tint = Color(0xFFFF5252),
+                        onClick = { activeDialog = "exit_confirm" }
+                    )
                 }
             }
 
-            // Alt Oynatma Kontrolleri
+            // Alt Oynatma Kontrolleri (Kumanda Odaklı)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .align(Alignment.BottomCenter)
-                    .background(Color(0xCC0A0A0A))
+                    .background(Color(0xD90A0A0A))
                     .padding(horizontal = 16.dp, vertical = 10.dp)
             ) {
                 Row(
@@ -1129,15 +1233,22 @@ fun IsikTvApp() {
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(onClick = { switchToPreviousChannel() }) {
-                        Icon(Icons.Default.SkipPrevious, contentDescription = "Önceki Kanal", tint = Color.White)
-                    }
-
-                    IconButton(onClick = { stepVolume(-1) }) {
-                        Icon(Icons.Default.VolumeDown, contentDescription = "Ses Azalt", tint = Color.White)
-                    }
-
-                    IconButton(
+                    TvFocusableIconButton(
+                        icon = Icons.Default.SkipPrevious,
+                        contentDescription = "Önceki Kanal",
+                        onClick = { switchToPreviousChannel() }
+                    )
+                    TvFocusableIconButton(
+                        icon = Icons.Default.VolumeDown,
+                        contentDescription = "Ses Azalt",
+                        onClick = { stepVolume(-1) }
+                    )
+                    TvFocusableIconButton(
+                        icon = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                        contentDescription = "Oynat/Duraklat",
+                        bgColor = Color(0xFFE50914),
+                        size = 44.dp,
+                        iconSize = 24.dp,
                         onClick = {
                             if (exoPlayer.isPlaying) {
                                 exoPlayer.pause()
@@ -1146,32 +1257,26 @@ fun IsikTvApp() {
                                 exoPlayer.play()
                                 isPlaying = true
                             }
-                        },
-                        modifier = Modifier
-                            .background(Color(0xFFE50914), CircleShape)
-                            .size(44.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                            contentDescription = "Oynat/Duraklat",
-                            tint = Color.White
-                        )
-                    }
-
-                    IconButton(onClick = { stepVolume(1) }) {
-                        Icon(Icons.Default.VolumeUp, contentDescription = "Ses Artır", tint = Color.White)
-                    }
-
-                    IconButton(onClick = {
-                        val nextB = if (brightness >= 0.9f) 0.25f else brightness + 0.25f
-                        changeBrightness(nextB - brightness)
-                    }) {
-                        Icon(Icons.Default.BrightnessMedium, contentDescription = "Parlaklık", tint = Color.White)
-                    }
-
-                    IconButton(onClick = { switchToNextChannel() }) {
-                        Icon(Icons.Default.SkipNext, contentDescription = "Sonraki Kanal", tint = Color.White)
-                    }
+                        }
+                    )
+                    TvFocusableIconButton(
+                        icon = Icons.Default.VolumeUp,
+                        contentDescription = "Ses Artır",
+                        onClick = { stepVolume(1) }
+                    )
+                    TvFocusableIconButton(
+                        icon = Icons.Default.BrightnessMedium,
+                        contentDescription = "Parlaklık",
+                        onClick = {
+                            val nextB = if (brightness >= 0.9f) 0.25f else brightness + 0.25f
+                            changeBrightness(nextB - brightness)
+                        }
+                    )
+                    TvFocusableIconButton(
+                        icon = Icons.Default.SkipNext,
+                        contentDescription = "Sonraki Kanal",
+                        onClick = { switchToNextChannel() }
+                    )
                 }
             }
         }
@@ -1181,8 +1286,8 @@ fun IsikTvApp() {
             Column(
                 modifier = Modifier
                     .fillMaxHeight()
-                    .width(310.dp)
-                    .background(Color(0xEE0D0D0D))
+                    .width(315.dp)
+                    .background(Color(0xF00D0D0D))
                     .padding(12.dp)
             ) {
                 Row(
@@ -1205,21 +1310,26 @@ fun IsikTvApp() {
                             )
                         }
                     }
-                    Row {
-                        IconButton(
-                            onClick = { activeDialog = "edit_channels" },
-                            modifier = Modifier.size(34.dp)
-                        ) {
-                            Icon(Icons.Default.Edit, contentDescription = "Kanalları Düzenle", tint = Color.LightGray, modifier = Modifier.size(18.dp))
-                        }
-                        TextButton(onClick = {
-                            newM3uTitle = ""
-                            newM3uUrl = ""
-                            newM3uPin = ""
-                            activeDialog = "m3u_manager"
-                        }) {
-                            Text("+ M3U", color = Color(0xFFE50914), fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                        }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        TvFocusableIconButton(
+                            icon = Icons.Default.Edit,
+                            contentDescription = "Kanalları Düzenle",
+                            tint = Color.LightGray,
+                            size = 34.dp,
+                            iconSize = 18.dp,
+                            onClick = { activeDialog = "edit_channels" }
+                        )
+                        TvFocusableActionButton(
+                            text = "+ M3U",
+                            containerColor = Color(0xFF262626),
+                            textColor = Color(0xFFFF5252),
+                            onClick = {
+                                newM3uTitle = ""
+                                newM3uUrl = ""
+                                newM3uPin = ""
+                                activeDialog = "m3u_manager"
+                            }
+                        )
                     }
                 }
 
@@ -1228,16 +1338,28 @@ fun IsikTvApp() {
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState())
-                        .padding(vertical = 6.dp),
+                        .padding(vertical = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     sources.forEach { src ->
+                        var srcFocused by remember { mutableStateOf(false) }
                         val isLocked = src.pin.isNotBlank() && !unlockedSourceIds.contains(src.id)
                         val isSelectedSrc = src.id == activeSource.id
                         Box(
                             modifier = Modifier
+                                .onFocusChanged { srcFocused = it.isFocused }
+                                .focusable()
                                 .background(
-                                    color = if (isSelectedSrc) Color(0xFFE50914) else Color(0xFF222222),
+                                    color = when {
+                                        srcFocused -> Color(0xFFE50914)
+                                        isSelectedSrc -> Color(0xFFB71C1C)
+                                        else -> Color(0xFF222222)
+                                    },
+                                    shape = RoundedCornerShape(6.dp)
+                                )
+                                .border(
+                                    width = if (srcFocused) 2.dp else 0.dp,
+                                    color = Color.White,
                                     shape = RoundedCornerShape(6.dp)
                                 )
                                 .clickable {
@@ -1264,14 +1386,14 @@ fun IsikTvApp() {
                                     text = src.title,
                                     color = Color.White,
                                     fontSize = 12.sp,
-                                    fontWeight = if (isSelectedSrc) FontWeight.Bold else FontWeight.Normal
+                                    fontWeight = if (isSelectedSrc || srcFocused) FontWeight.Bold else FontWeight.Normal
                                 )
                             }
                         }
                     }
                 }
 
-                // Tümü / Favoriler Sekmeleri
+                // Tümü / Favoriler Sekmeleri (Kumanda Odaklı)
                 val favCount = remember(currentSourceChannels) { currentSourceChannels.count { it.isFavorite } }
                 Row(
                     modifier = Modifier
@@ -1314,15 +1436,14 @@ fun IsikTvApp() {
                     ) {
                         Icon(Icons.Default.Lock, contentDescription = null, tint = Color(0xFFE50914), modifier = Modifier.size(32.dp))
                         Text("Bu M3U listesi PIN korumalıdır", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                        Button(
+                        TvFocusableActionButton(
+                            text = "PIN Girerek Aç",
+                            containerColor = Color(0xFFE50914),
                             onClick = {
                                 pinEntryInput = ""
                                 pendingUnlockSource = activeSource
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE50914))
-                        ) {
-                            Text("PIN Girerek Aç", color = Color.White)
-                        }
+                            }
+                        )
                     }
                 } else {
                     LazyColumn(
@@ -1353,7 +1474,7 @@ fun IsikTvApp() {
                                         shape = RoundedCornerShape(8.dp)
                                     )
                                     .clickable { activeChannelId = channel.id }
-                                    .padding(start = 10.dp, end = 4.dp, top = 6.dp, bottom = 6.dp)
+                                    .padding(start = 10.dp, end = 6.dp, top = 6.dp, bottom = 6.dp)
                             ) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -1371,21 +1492,18 @@ fun IsikTvApp() {
                                         )
                                         Text(
                                             text = channel.group,
-                                            color = Color.Gray,
+                                            color = if (isFocused) Color.White else Color.Gray,
                                             fontSize = 10.sp
                                         )
                                     }
-                                    IconButton(
-                                        onClick = { toggleFavorite(channel.id) },
-                                        modifier = Modifier.size(32.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = if (channel.isFavorite) Icons.Filled.Star else Icons.Outlined.StarOutline,
-                                            contentDescription = "Favoriye Ekle",
-                                            tint = if (channel.isFavorite) Color(0xFFFFD54F) else Color.Gray,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
+                                    TvFocusableIconButton(
+                                        icon = if (channel.isFavorite) Icons.Filled.Star else Icons.Outlined.StarOutline,
+                                        contentDescription = "Favoriye Ekle",
+                                        tint = if (channel.isFavorite) Color(0xFFFFD54F) else Color.Gray,
+                                        size = 32.dp,
+                                        iconSize = 18.dp,
+                                        onClick = { toggleFavorite(channel.id) }
+                                    )
                                 }
                             }
                         }
@@ -1412,23 +1530,24 @@ fun IsikTvApp() {
                     }
                 },
                 confirmButton = {
-                    Button(
+                    TvFocusableActionButton(
+                        text = "Şimdi İndir",
+                        containerColor = Color(0xFFE50914),
                         onClick = {
                             showUpdatePopup = false
                             availableUpdateUrl?.let { url ->
                                 val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
                                 context.startActivity(intent)
                             }
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE50914))
-                    ) {
-                        Text("Şimdi İndir", color = Color.White, fontWeight = FontWeight.Bold)
-                    }
+                        }
+                    )
                 },
                 dismissButton = {
-                    TextButton(onClick = { showUpdatePopup = false }) {
-                        Text("Daha Sonra", color = Color.LightGray)
-                    }
+                    TvFocusableActionButton(
+                        text = "Daha Sonra",
+                        containerColor = Color(0xFF2C2C2C),
+                        onClick = { showUpdatePopup = false }
+                    )
                 }
             )
         }
@@ -1461,24 +1580,28 @@ fun IsikTvApp() {
                     }
                 },
                 confirmButton = {
-                    TextButton(onClick = {
-                        if (pinEntryInput == targetSrc.pin) {
-                            unlockedSourceIds = unlockedSourceIds + targetSrc.id
-                            activeSourceId = targetSrc.id
-                            showOnlyFavorites = false
-                            pendingUnlockSource = null
-                            Toast.makeText(context, "Kilit açıldı", Toast.LENGTH_SHORT).show()
-                        } else {
-                            Toast.makeText(context, "Hatalı PIN!", Toast.LENGTH_SHORT).show()
+                    TvFocusableActionButton(
+                        text = "Kilidi Aç",
+                        containerColor = Color(0xFFE50914),
+                        onClick = {
+                            if (pinEntryInput == targetSrc.pin) {
+                                unlockedSourceIds = unlockedSourceIds + targetSrc.id
+                                activeSourceId = targetSrc.id
+                                showOnlyFavorites = false
+                                pendingUnlockSource = null
+                                Toast.makeText(context, "Kilit açıldı", Toast.LENGTH_SHORT).show()
+                            } else {
+                                Toast.makeText(context, "Hatalı PIN!", Toast.LENGTH_SHORT).show()
+                            }
                         }
-                    }) {
-                        Text("Kilidi Aç", color = Color(0xFFE50914), fontWeight = FontWeight.Bold)
-                    }
+                    )
                 },
                 dismissButton = {
-                    TextButton(onClick = { pendingUnlockSource = null }) {
-                        Text("İptal", color = Color.LightGray)
-                    }
+                    TvFocusableActionButton(
+                        text = "İptal",
+                        containerColor = Color(0xFF2C2C2C),
+                        onClick = { pendingUnlockSource = null }
+                    )
                 }
             )
         }
@@ -1506,7 +1629,7 @@ fun IsikTvApp() {
                                 focusedBorderColor = Color(0xFFE50914),
                                 unfocusedBorderColor = Color.Gray
                             ),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier.fillMaxWidth().focusRequester(m3uFirstItemFocusRequester)
                         )
                         OutlinedTextField(
                             value = newM3uUrl,
@@ -1536,26 +1659,29 @@ fun IsikTvApp() {
                             modifier = Modifier.fillMaxWidth()
                         )
 
-                        TextButton(onClick = {
-                            newM3uTitle = "Açık Spor Kanalları"
-                            newM3uUrl = "https://iptv-org.github.io/iptv/categories/sports.m3u"
-                        }) {
-                            Text("+ Hazır Açık Spor Listesini Doldur", color = Color(0xFF81C784), fontSize = 12.sp)
-                        }
+                        TvFocusableActionButton(
+                            text = "+ Hazır Açık Spor Listesini Doldur",
+                            containerColor = Color(0xFF1B3B2B),
+                            textColor = Color(0xFF81C784),
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = {
+                                newM3uTitle = "Açık Spor Kanalları"
+                                newM3uUrl = "https://iptv-org.github.io/iptv/categories/sports.m3u"
+                            }
+                        )
 
-                        Button(
+                        TvFocusableActionButton(
+                            text = "Listeyi İndir ve Kaydet",
+                            containerColor = Color(0xFFE50914),
+                            modifier = Modifier.fillMaxWidth(),
                             onClick = {
                                 val t = newM3uTitle
                                 val u = newM3uUrl
                                 val p = newM3uPin
                                 activeDialog = null
                                 scope.launch { addNewM3uSource(t, u, p) }
-                            },
-                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE50914)),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text("Listeyi İndir ve Kaydet", color = Color.White, fontWeight = FontWeight.Bold)
-                        }
+                            }
+                        )
 
                         HorizontalDivider(color = Color.DarkGray)
                         Text("Kayıtlı M3U Listeleri (${sources.size}):", color = Color.LightGray, fontSize = 12.sp)
@@ -1577,17 +1703,24 @@ fun IsikTvApp() {
                                         fontWeight = FontWeight.Bold
                                     )
                                 }
-                                Row {
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                                     if (src.url.isNotBlank()) {
-                                        IconButton(
-                                            onClick = { scope.launch { refreshM3uSource(src) } },
-                                            modifier = Modifier.size(28.dp)
-                                        ) {
-                                            Icon(Icons.Default.Refresh, contentDescription = "Yenile", tint = Color(0xFF64B5F6), modifier = Modifier.size(16.dp))
-                                        }
+                                        TvFocusableIconButton(
+                                            icon = Icons.Default.Refresh,
+                                            contentDescription = "Yenile",
+                                            tint = Color(0xFF64B5F6),
+                                            size = 30.dp,
+                                            iconSize = 16.dp,
+                                            onClick = { scope.launch { refreshM3uSource(src) } }
+                                        )
                                     }
                                     if (src.id != "src_default") {
-                                        IconButton(
+                                        TvFocusableIconButton(
+                                            icon = Icons.Default.Delete,
+                                            contentDescription = "Sil",
+                                            tint = Color(0xFFFF5252),
+                                            size = 30.dp,
+                                            iconSize = 16.dp,
                                             onClick = {
                                                 val updated = sources.filterNot { it.id == src.id }
                                                 updateSources(updated)
@@ -1597,11 +1730,8 @@ fun IsikTvApp() {
                                                 if (startupSourceId == src.id) {
                                                     setStartupSource("src_default")
                                                 }
-                                            },
-                                            modifier = Modifier.size(28.dp)
-                                        ) {
-                                            Icon(Icons.Default.Delete, contentDescription = "Sil", tint = Color(0xFFFF5252), modifier = Modifier.size(16.dp))
-                                        }
+                                            }
+                                        )
                                     }
                                 }
                             }
@@ -1609,14 +1739,16 @@ fun IsikTvApp() {
                     }
                 },
                 confirmButton = {
-                    TextButton(onClick = { activeDialog = null }) {
-                        Text("Kapat", color = Color.LightGray)
-                    }
+                    TvFocusableActionButton(
+                        text = "Kapat",
+                        containerColor = Color(0xFF2C2C2C),
+                        onClick = { activeDialog = null }
+                    )
                 }
             )
         }
 
-        // MENÜ SAYFASI
+        // MENÜ SAYFASI (TV Kumandası Tam Odaklı)
         if (activeDialog == "menu") {
             AlertDialog(
                 onDismissRequest = { activeDialog = null },
@@ -1624,7 +1756,10 @@ fun IsikTvApp() {
                 title = { Text("IŞIK TV Menü", color = Color.White, fontWeight = FontWeight.Bold) },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        MenuRowButton("M3U Listeleri Ekle / Şifrele / Yönet") {
+                        MenuRowButton(
+                            title = "M3U Listeleri Ekle / Şifrele / Yönet",
+                            focusRequester = menuFirstItemFocusRequester
+                        ) {
                             newM3uTitle = ""
                             newM3uUrl = ""
                             newM3uPin = ""
@@ -1652,9 +1787,11 @@ fun IsikTvApp() {
                     }
                 },
                 confirmButton = {
-                    TextButton(onClick = { activeDialog = null }) {
-                        Text("Kapat", color = Color.LightGray)
-                    }
+                    TvFocusableActionButton(
+                        text = "Kapat",
+                        containerColor = Color(0xFF2C2C2C),
+                        onClick = { activeDialog = null }
+                    )
                 }
             )
         }
@@ -1672,19 +1809,23 @@ fun IsikTvApp() {
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text("Kanal Düzenleme", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                        TextButton(onClick = {
-                            val sorted = sortByTurksat(editableList)
-                            updateActiveSourceChannels(sorted)
-                            Toast.makeText(context, "Türksat sırasına göre dizildi", Toast.LENGTH_SHORT).show()
-                        }) {
-                            Text("Türksat Sırala", color = Color(0xFF64B5F6), fontSize = 12.sp)
-                        }
+                        TvFocusableActionButton(
+                            text = "Türksat Sırala",
+                            containerColor = Color(0xFF1B2B3B),
+                            textColor = Color(0xFF64B5F6),
+                            focusRequester = editFirstItemFocusRequester,
+                            onClick = {
+                                val sorted = sortByTurksat(editableList)
+                                updateActiveSourceChannels(sorted)
+                                Toast.makeText(context, "Türksat sırasına göre dizildi", Toast.LENGTH_SHORT).show()
+                            }
+                        )
                     }
                 },
                 text = {
                     LazyColumn(
                         verticalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.height(340.dp)
+                        modifier = Modifier.height(320.dp)
                     ) {
                         itemsIndexed(editableList) { idx, ch ->
                             Row(
@@ -1703,8 +1844,12 @@ fun IsikTvApp() {
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f)
                                 )
-                                Row {
-                                    IconButton(
+                                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    TvFocusableIconButton(
+                                        icon = Icons.Default.KeyboardArrowUp,
+                                        contentDescription = "Yukarı",
+                                        size = 30.dp,
+                                        iconSize = 18.dp,
                                         onClick = {
                                             if (idx > 0) {
                                                 val mutable = editableList.toMutableList()
@@ -1712,12 +1857,13 @@ fun IsikTvApp() {
                                                 mutable.add(idx - 1, item)
                                                 updateActiveSourceChannels(mutable)
                                             }
-                                        },
-                                        modifier = Modifier.size(30.dp)
-                                    ) {
-                                        Icon(Icons.Default.KeyboardArrowUp, contentDescription = "Yukarı", tint = Color.White)
-                                    }
-                                    IconButton(
+                                        }
+                                    )
+                                    TvFocusableIconButton(
+                                        icon = Icons.Default.KeyboardArrowDown,
+                                        contentDescription = "Aşağı",
+                                        size = 30.dp,
+                                        iconSize = 18.dp,
                                         onClick = {
                                             if (idx < editableList.lastIndex) {
                                                 val mutable = editableList.toMutableList()
@@ -1725,49 +1871,53 @@ fun IsikTvApp() {
                                                 mutable.add(idx + 1, item)
                                                 updateActiveSourceChannels(mutable)
                                             }
-                                        },
-                                        modifier = Modifier.size(30.dp)
-                                    ) {
-                                        Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Aşağı", tint = Color.White)
-                                    }
-                                    IconButton(
+                                        }
+                                    )
+                                    TvFocusableIconButton(
+                                        icon = Icons.Default.Edit,
+                                        contentDescription = "Ad Değiştir",
+                                        tint = Color(0xFFFFD54F),
+                                        size = 30.dp,
+                                        iconSize = 16.dp,
                                         onClick = {
                                             editingChannel = ch
                                             editingNameInput = ch.name
-                                        },
-                                        modifier = Modifier.size(30.dp)
-                                    ) {
-                                        Icon(Icons.Default.Edit, contentDescription = "Ad Değiştir", tint = Color(0xFFFFD54F), modifier = Modifier.size(16.dp))
-                                    }
-                                    IconButton(
+                                        }
+                                    )
+                                    TvFocusableIconButton(
+                                        icon = Icons.Default.Delete,
+                                        contentDescription = "Sil",
+                                        tint = Color(0xFFFF5252),
+                                        size = 30.dp,
+                                        iconSize = 16.dp,
                                         onClick = {
                                             if (editableList.size > 1) {
                                                 val mutable = editableList.toMutableList()
                                                 mutable.removeAt(idx)
                                                 updateActiveSourceChannels(mutable)
                                             }
-                                        },
-                                        modifier = Modifier.size(30.dp)
-                                    ) {
-                                        Icon(Icons.Default.Delete, contentDescription = "Sil", tint = Color(0xFFFF5252), modifier = Modifier.size(16.dp))
-                                    }
+                                        }
+                                    )
                                 }
                             }
                         }
                     }
                 },
                 confirmButton = {
-                    TextButton(onClick = { activeDialog = "menu" }) {
-                        Text("Tamam", color = Color(0xFFE50914), fontWeight = FontWeight.Bold)
-                    }
+                    TvFocusableActionButton(
+                        text = "Tamam",
+                        containerColor = Color(0xFFE50914),
+                        onClick = { activeDialog = "menu" }
+                    )
                 },
                 dismissButton = {
                     if (activeSource.id == "src_default") {
-                        TextButton(onClick = {
-                            scope.launch { syncDefaultTurkeySource(silent = false) }
-                        }) {
-                            Text("Canlı Yenile", color = Color(0xFF81C784), fontSize = 12.sp)
-                        }
+                        TvFocusableActionButton(
+                            text = "Canlı Yenile",
+                            containerColor = Color(0xFF1B3B2B),
+                            textColor = Color(0xFF81C784),
+                            onClick = { scope.launch { syncDefaultTurkeySource(silent = false) } }
+                        )
                     }
                 }
             )
@@ -1794,23 +1944,27 @@ fun IsikTvApp() {
                     )
                 },
                 confirmButton = {
-                    TextButton(onClick = {
-                        val target = editingChannel
-                        if (target != null && editingNameInput.isNotBlank()) {
-                            val updated = activeSource.channels.map {
-                                if (it.id == target.id) it.copy(name = editingNameInput.trim()) else it
+                    TvFocusableActionButton(
+                        text = "Kaydet",
+                        containerColor = Color(0xFFE50914),
+                        onClick = {
+                            val target = editingChannel
+                            if (target != null && editingNameInput.isNotBlank()) {
+                                val updated = activeSource.channels.map {
+                                    if (it.id == target.id) it.copy(name = editingNameInput.trim()) else it
+                                }
+                                updateActiveSourceChannels(updated)
                             }
-                            updateActiveSourceChannels(updated)
+                            editingChannel = null
                         }
-                        editingChannel = null
-                    }) {
-                        Text("Kaydet", color = Color(0xFFE50914), fontWeight = FontWeight.Bold)
-                    }
+                    )
                 },
                 dismissButton = {
-                    TextButton(onClick = { editingChannel = null }) {
-                        Text("İptal", color = Color.LightGray)
-                    }
+                    TvFocusableActionButton(
+                        text = "İptal",
+                        containerColor = Color(0xFF2C2C2C),
+                        onClick = { editingChannel = null }
+                    )
                 }
             )
         }
@@ -1823,14 +1977,19 @@ fun IsikTvApp() {
                 title = { Text("Uygulamadan Çıkış", color = Color.White, fontWeight = FontWeight.Bold) },
                 text = { Text("IŞIK TV uygulamasını kapatmak istiyor musunuz?", color = Color.LightGray) },
                 confirmButton = {
-                    TextButton(onClick = { exitApplication() }) {
-                        Text("Evet, Çıkış Yap", color = Color(0xFFE50914), fontWeight = FontWeight.Bold)
-                    }
+                    TvFocusableActionButton(
+                        text = "Evet, Çıkış Yap",
+                        containerColor = Color(0xFFE50914),
+                        focusRequester = exitConfirmFocusRequester,
+                        onClick = { exitApplication() }
+                    )
                 },
                 dismissButton = {
-                    TextButton(onClick = { activeDialog = null }) {
-                        Text("İptal", color = Color.LightGray)
-                    }
+                    TvFocusableActionButton(
+                        text = "İptal",
+                        containerColor = Color(0xFF2C2C2C),
+                        onClick = { activeDialog = null }
+                    )
                 }
             )
         }
@@ -1848,18 +2007,26 @@ fun IsikTvApp() {
                     ) {
                         Text("Açılışta Varsayılan Liste:", color = Color(0xFFFFD54F), fontSize = 13.sp, fontWeight = FontWeight.Bold)
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            sources.forEach { src ->
+                            sources.forEachIndexed { idx, src ->
+                                var itemFocused by remember { mutableStateOf(false) }
                                 val isSelectedStartup = src.id == startupSourceId
+                                val itemMod = if (idx == 0) Modifier.focusRequester(settingsFirstItemFocusRequester) else Modifier
                                 Row(
-                                    modifier = Modifier
+                                    modifier = itemMod
                                         .fillMaxWidth()
+                                        .onFocusChanged { itemFocused = it.isFocused }
+                                        .focusable()
                                         .background(
-                                            color = if (isSelectedStartup) Color(0xFF3A1518) else Color(0xFF242424),
+                                            color = when {
+                                                itemFocused -> Color(0xFFE50914)
+                                                isSelectedStartup -> Color(0xFF3A1518)
+                                                else -> Color(0xFF242424)
+                                            },
                                             shape = RoundedCornerShape(8.dp)
                                         )
                                         .border(
-                                            width = if (isSelectedStartup) 1.dp else 0.dp,
-                                            color = Color(0xFFE50914),
+                                            width = if (itemFocused) 2.dp else if (isSelectedStartup) 1.dp else 0.dp,
+                                            color = if (itemFocused) Color.White else Color(0xFFE50914),
                                             shape = RoundedCornerShape(8.dp)
                                         )
                                         .clickable {
@@ -1872,7 +2039,7 @@ fun IsikTvApp() {
                                 ) {
                                     Text(src.title, color = Color.White, fontSize = 13.sp)
                                     if (isSelectedStartup) {
-                                        Icon(Icons.Default.CheckCircle, contentDescription = "Seçili", tint = Color(0xFFE50914), modifier = Modifier.size(18.dp))
+                                        Icon(Icons.Default.CheckCircle, contentDescription = "Seçili", tint = Color.White, modifier = Modifier.size(18.dp))
                                     }
                                 }
                             }
@@ -1902,30 +2069,30 @@ fun IsikTvApp() {
                         Text(updateStatus, color = Color.White, fontSize = 13.sp)
 
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(
-                                onClick = { scope.launch { checkGitHubUpdate(showPopupIfNew = true) } },
-                                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF2C2C2C))
-                            ) {
-                                Text("Güncellemeleri Denetle", color = Color.White, fontSize = 12.sp)
-                            }
+                            TvFocusableActionButton(
+                                text = "Güncellemeleri Denetle",
+                                containerColor = Color(0xFF2C2C2C),
+                                onClick = { scope.launch { checkGitHubUpdate(showPopupIfNew = true) } }
+                            )
                             if (latestReleaseUrl != null) {
-                                Button(
+                                TvFocusableActionButton(
+                                    text = "İndir",
+                                    containerColor = Color(0xFFE50914),
                                     onClick = {
                                         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(latestReleaseUrl))
                                         context.startActivity(intent)
-                                    },
-                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE50914))
-                                ) {
-                                    Text("İndir", color = Color.White, fontSize = 12.sp)
-                                }
+                                    }
+                                )
                             }
                         }
                     }
                 },
                 confirmButton = {
-                    TextButton(onClick = { activeDialog = "menu" }) {
-                        Text("Geri", color = Color.LightGray)
-                    }
+                    TvFocusableActionButton(
+                        text = "Geri",
+                        containerColor = Color(0xFF2C2C2C),
+                        onClick = { activeDialog = "menu" }
+                    )
                 }
             )
         }
@@ -1949,9 +2116,11 @@ fun IsikTvApp() {
                     }
                 },
                 confirmButton = {
-                    TextButton(onClick = { activeDialog = "menu" }) {
-                        Text("Geri", color = Color.LightGray)
-                    }
+                    TvFocusableActionButton(
+                        text = "Geri",
+                        containerColor = Color(0xFF2C2C2C),
+                        onClick = { activeDialog = "menu" }
+                    )
                 }
             )
         }
@@ -1967,28 +2136,29 @@ fun IsikTvApp() {
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.verticalScroll(rememberScrollState())
                     ) {
-                        Text("v1.5 (Güncel)", color = Color(0xFFE50914), fontWeight = FontWeight.Bold)
+                        Text("v1.6 (Güncel)", color = Color(0xFFE50914), fontWeight = FontWeight.Bold)
                         Text(
-                            "• TV Box & Android TV kumanda tam desteği: Hem CH+/CH- tuşları hem de Yukarı/Aşağı ok tuşlarıyla kanal değiştirme\n" +
-                            "• Manuel kanal numarası girme (0-9 rakam tuşlarıyla örn. 23 tuşlayarak 23. kanala doğrudan geçiş)\n" +
-                            "• Sağ üst köşede CH numarası ve kanal adı OSD bilgi kutusu\n" +
-                            "• Kumanda OK ve Menü tuşu kısayolları",
+                            "• TV Box D-Pad kumanda odak düzeltmesi: Üst/alt çubuktaki ve menü pencerelerindeki tüm butonlar artık kumanda ok tuşlarıyla seçilip OK tuşuyla tıklanabilir\n" +
+                            "• Açılan diyalog pencerelerine otomatik kumanda odağı eklendi\n" +
+                            "• Hem CH+/CH- hem de tam ekranda Yukarı/Aşağı ok ile kanal değiştirme ve 0-9 rakam tuşlarıyla kanal numarası girme",
                             color = Color.LightGray,
                             fontSize = 13.sp
                         )
                         HorizontalDivider(color = Color.DarkGray)
-                        Text("v1.4", color = Color.White, fontWeight = FontWeight.Bold)
+                        Text("v1.5", color = Color.White, fontWeight = FontWeight.Bold)
                         Text(
-                            "• Kendi kendini güncelleyen 'Türkiye (Güncel)' varsayılan listesi, çift kademeli yedekleme ve açılış listesi tercihi.",
+                            "• Rakam tuşlarıyla kanal numarası girişi ve OSD kanal bilgi kutusu.",
                             color = Color.Gray,
                             fontSize = 13.sp
                         )
                     }
                 },
                 confirmButton = {
-                    TextButton(onClick = { activeDialog = "menu" }) {
-                        Text("Geri", color = Color.LightGray)
-                    }
+                    TvFocusableActionButton(
+                        text = "Geri",
+                        containerColor = Color(0xFF2C2C2C),
+                        onClick = { activeDialog = "menu" }
+                    )
                 }
             )
         }
@@ -2002,10 +2172,22 @@ fun OrientationChoiceChip(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
+    var focused by remember { mutableStateOf(false) }
     Box(
         modifier = modifier
+            .onFocusChanged { focused = it.isFocused }
+            .focusable()
             .background(
-                color = if (selected) Color(0xFFE50914) else Color(0xFF2C2C2C),
+                color = when {
+                    focused -> Color(0xFFE50914)
+                    selected -> Color(0xFFB71C1C)
+                    else -> Color(0xFF2C2C2C)
+                },
+                shape = RoundedCornerShape(8.dp)
+            )
+            .border(
+                width = if (focused) 2.dp else 0.dp,
+                color = Color.White,
                 shape = RoundedCornerShape(8.dp)
             )
             .clickable { onClick() }
@@ -2030,10 +2212,22 @@ fun FilterChipButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    var focused by remember { mutableStateOf(false) }
     Box(
         modifier = modifier
+            .onFocusChanged { focused = it.isFocused }
+            .focusable()
             .background(
-                color = if (selected) Color(0xFFE50914) else Color(0xFF242424),
+                color = when {
+                    focused -> Color(0xFFE50914)
+                    selected -> Color(0xFFB71C1C)
+                    else -> Color(0xFF242424)
+                },
+                shape = RoundedCornerShape(6.dp)
+            )
+            .border(
+                width = if (focused) 2.dp else 0.dp,
+                color = Color.White,
                 shape = RoundedCornerShape(6.dp)
             )
             .clickable { onClick() }
@@ -2044,17 +2238,23 @@ fun FilterChipButton(
             text = label,
             color = Color.White,
             fontSize = 12.sp,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+            fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.Normal,
             maxLines = 1
         )
     }
 }
 
 @Composable
-fun MenuRowButton(title: String, isDanger: Boolean = false, onClick: () -> Unit) {
+fun MenuRowButton(
+    title: String,
+    isDanger: Boolean = false,
+    focusRequester: FocusRequester? = null,
+    onClick: () -> Unit
+) {
     var focused by remember { mutableStateOf(false) }
+    val baseMod = if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier
     Box(
-        modifier = Modifier
+        modifier = baseMod
             .fillMaxWidth()
             .onFocusChanged { focused = it.isFocused }
             .focusable()
