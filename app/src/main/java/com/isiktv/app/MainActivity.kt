@@ -1,6 +1,7 @@
 package com.isiktv.app
 
 import android.app.Activity
+import android.app.DownloadManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
@@ -10,6 +11,7 @@ import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.provider.Settings
 import android.view.KeyEvent
 import android.view.WindowManager
@@ -65,9 +67,12 @@ import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -76,6 +81,8 @@ import java.io.File
 import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -96,9 +103,17 @@ data class M3uSource(
 )
 
 enum class ConnectionQuality {
-    GOOD,     // Yeşil: Akıcı yayın ve iyi tampon/bağlantı
-    MODERATE, // Sarı: Bağlanıyor, tampon dolduruyor veya orta hız
-    POOR      // Kırmızı: Düşük hız, takılma veya bağlantı yok
+    GOOD,
+    MODERATE,
+    POOR
+}
+
+enum class VideoAspectMode(val code: String, val label: String) {
+    FIT("fit", "Sığdır (Orijinal)"),
+    FILL("fill", "Tam Ekran (Doldur)"),
+    RATIO_16_9("16_9", "16:9 Geniş"),
+    RATIO_4_3("4_3", "4:3 Klasik"),
+    ZOOM("zoom", "Yakınlaştır (Zoom)")
 }
 
 const val LIVE_TURKEY_M3U_URL = "https://iptv-org.github.io/iptv/countries/tr.m3u"
@@ -178,6 +193,18 @@ fun cleanDisplayChannelName(rawName: String): String {
     s = s.replace(Regex("\\b(Turkiye|Türkiye)\\b", RegexOption.IGNORE_CASE), " ")
     s = s.replace(Regex("\\s+"), " ").trim()
     return s.ifBlank { rawName.trim() }
+}
+
+fun normalizeForSearch(rawName: String): String {
+    return rawName.lowercase(Locale("tr", "TR"))
+        .replace("ı", "i")
+        .replace("İ", "i")
+        .replace("ş", "s")
+        .replace("ğ", "g")
+        .replace("ü", "u")
+        .replace("ö", "o")
+        .replace("ç", "c")
+        .trim()
 }
 
 fun normalizeChannelNameForSort(rawName: String): String {
@@ -335,14 +362,14 @@ fun saveSourcesToPrefs(prefs: android.content.SharedPreferences, sources: List<M
         obj.put("channels", chArr)
         arr.put(obj)
     }
-    prefs.edit().putString("m3u_sources_v19", arr.toString()).apply()
+    prefs.edit().putString("m3u_sources_v20", arr.toString()).apply()
 }
 
 fun loadSourcesFromPrefs(prefs: android.content.SharedPreferences): List<M3uSource> {
-    val raw = prefs.getString("m3u_sources_v19", null)
+    val raw = prefs.getString("m3u_sources_v20", null)
+        ?: prefs.getString("m3u_sources_v19", null)
         ?: prefs.getString("m3u_sources_v18", null)
         ?: prefs.getString("m3u_sources_v17", null)
-        ?: prefs.getString("m3u_sources_v16", null)
     if (raw == null) {
         return listOf(
             M3uSource(
@@ -419,7 +446,6 @@ fun isNetworkAvailable(context: Context): Boolean {
     }
 }
 
-// Sürüm numarası karşılaştırıcı (Örn: "1.10" > "1.9")
 fun isRemoteVersionNewer(remoteVer: String, localVer: String): Boolean {
     val rParts = remoteVer.removePrefix("v").trim().split(".").map { it.toIntOrNull() ?: 0 }
     val lParts = localVer.removePrefix("v").trim().split(".").map { it.toIntOrNull() ?: 0 }
@@ -433,7 +459,6 @@ fun isRemoteVersionNewer(remoteVer: String, localVer: String): Boolean {
     return false
 }
 
-// Uygulama içinden doğrudan APK indirip Android Paket Yükleyiciyi tetikler
 suspend fun downloadAndInstallApk(
     context: Context,
     apkUrl: String,
@@ -521,14 +546,138 @@ suspend fun downloadAndInstallApk(
     }
 }
 
+// Canlı HLS (.m3u8) veya doğrudan video akışını cihazın Downloads klasörüne kaydeder
+suspend fun recordOrDownloadStream(
+    context: Context,
+    channel: TvChannel,
+    onStatusUpdate: (String, Long) -> Unit,
+    onFinished: (String) -> Unit
+) {
+    val safeName = channel.name.replace(Regex("[^a-zA-Z0-9ğüşöçıİĞÜŞÖÇ_-]"), "_")
+    val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+    val urlLower = channel.streamUrl.lowercase(Locale.ENGLISH)
+
+    // Doğrudan MP4 / MKV / TS linkiyse sistem DownloadManager'a devret
+    if (!urlLower.contains(".m3u8")) {
+        withContext(Dispatchers.Main) {
+            try {
+                val ext = when {
+                    urlLower.contains(".mkv") -> "mkv"
+                    urlLower.contains(".ts") -> "ts"
+                    else -> "mp4"
+                }
+                val fileName = "${safeName}_$stamp.$ext"
+                val dm = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+                val req = DownloadManager.Request(Uri.parse(channel.streamUrl))
+                    .setTitle("IŞIK TV: ${channel.name}")
+                    .setDescription("Yayın indiriliyor...")
+                    .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                    .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
+                dm.enqueue(req)
+                onFinished("İndirme başlatıldı: Downloads/$fileName")
+            } catch (e: Exception) {
+                onFinished("İndirme başlatılamadı: ${e.localizedMessage}")
+            }
+        }
+        return
+    }
+
+    // Canlı HLS (.m3u8) yayınını segment segment çekip Downloads klasörüne .ts video olarak kaydet
+    withContext(Dispatchers.IO) {
+        try {
+            val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+            if (!downloadsDir.exists()) downloadsDir.mkdirs()
+            val outFile = File(downloadsDir, "${safeName}_$stamp.ts")
+            val downloadedSegments = LinkedHashSet<String>()
+            var totalBytes = 0L
+
+            FileOutputStream(outFile).use { fos ->
+                while (isActive) {
+                    var playlistUrl = channel.streamUrl
+                    var playlistText = readUrlText(playlistUrl)
+
+                    // Master playlist ise en yüksek kaliteli alt akışı seç
+                    if (playlistText.contains("#EXT-X-STREAM-INF")) {
+                        val subLine = playlistText.lines()
+                            .map { it.trim() }
+                            .firstOrNull { it.isNotEmpty() && !it.startsWith("#") }
+                        if (subLine != null) {
+                            playlistUrl = resolveRelativeUrl(playlistUrl, subLine)
+                            playlistText = readUrlText(playlistUrl)
+                        }
+                    }
+
+                    val segLines = playlistText.lines()
+                        .map { it.trim() }
+                        .filter { it.isNotEmpty() && !it.startsWith("#") }
+
+                    for (seg in segLines) {
+                        if (!isActive) break
+                        val segUrl = resolveRelativeUrl(playlistUrl, seg)
+                        if (!downloadedSegments.contains(segUrl)) {
+                            downloadedSegments.add(segUrl)
+                            if (downloadedSegments.size > 300) {
+                                val first = downloadedSegments.first()
+                                downloadedSegments.remove(first)
+                            }
+                            try {
+                                val bytes = readUrlBytes(segUrl)
+                                fos.write(bytes)
+                                fos.flush()
+                                totalBytes += bytes.size
+                                withContext(Dispatchers.Main) {
+                                    onStatusUpdate(outFile.name, totalBytes)
+                                }
+                            } catch (_: Exception) {
+                            }
+                        }
+                    }
+                    delay(2500)
+                }
+            }
+            withContext(Dispatchers.Main) {
+                onFinished("Kayıt tamamlandı: Downloads/${outFile.name}")
+            }
+        } catch (e: Exception) {
+            withContext(Dispatchers.Main) {
+                onFinished("Kayıt durduruldu: ${e.localizedMessage ?: "Bitti"}")
+            }
+        }
+    }
+}
+
+private fun resolveRelativeUrl(baseUrl: String, relative: String): String {
+    return if (relative.startsWith("http://") || relative.startsWith("https://")) {
+        relative
+    } else {
+        URL(URL(baseUrl), relative).toString()
+    }
+}
+
+private fun readUrlText(urlStr: String): String {
+    val conn = URL(urlStr).openConnection() as HttpURLConnection
+    conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36")
+    conn.connectTimeout = 8000
+    conn.readTimeout = 8000
+    return conn.inputStream.bufferedReader(Charsets.UTF_8).readText()
+}
+
+private fun readUrlBytes(urlStr: String): ByteArray {
+    val conn = URL(urlStr).openConnection() as HttpURLConnection
+    conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/124.0.0.0 Safari/537.36")
+    conn.connectTimeout = 8000
+    conn.readTimeout = 8000
+    return conn.inputStream.use { it.readBytes() }
+}
+
 @Composable
 fun TvFocusableIconButton(
     icon: ImageVector,
     contentDescription: String,
     tint: Color = Color.White,
     bgColor: Color = Color.Transparent,
-    size: Dp = 38.dp,
-    iconSize: Dp = 20.dp,
+    size: Dp = 36.dp,
+    iconSize: Dp = 19.dp,
     focusRequester: FocusRequester? = null,
     onClick: () -> Unit
 ) {
@@ -631,7 +780,21 @@ fun IsikTvApp() {
     var showOnlyFavorites by remember { mutableStateOf(false) }
     var syncStatusBadge by remember { mutableStateOf("Canlı Liste") }
 
-    // Mobil dokunmatik kaydırma (ses / parlaklık) kilidi (Toggle)
+    // Kanal arama kutusu state'i (3 harf ve üzeri canlı filtreleme)
+    var channelSearchQuery by remember { mutableStateOf("") }
+
+    // Ekran formatı / En-boy oranı seçimi
+    var aspectMode by remember {
+        val savedCode = prefs.getString("video_aspect_mode", "fit") ?: "fit"
+        mutableStateOf(VideoAspectMode.entries.find { it.code == savedCode } ?: VideoAspectMode.FIT)
+    }
+
+    // Yayın indirme / kaydetme job ve durumları
+    var recordingJob by remember { mutableStateOf<Job?>(null) }
+    var recordingChannelName by remember { mutableStateOf<String?>(null) }
+    var recordedBytes by remember { mutableLongStateOf(0L) }
+
+    // Mobil dokunmatik kaydırma kilidi
     var isTouchGesturesEnabled by remember {
         mutableStateOf(prefs.getBoolean("touch_gestures_enabled", true))
     }
@@ -661,25 +824,45 @@ fun IsikTvApp() {
         if (isActiveSourceLocked) emptyList() else activeSource.channels
     }
 
-    val displayedChannels = remember(currentSourceChannels, showOnlyFavorites) {
-        if (showOnlyFavorites) {
+    // Favoriler + 3 harf ve üzeri canlı arama filtresi
+    val displayedChannels = remember(currentSourceChannels, showOnlyFavorites, channelSearchQuery) {
+        val baseList = if (showOnlyFavorites) {
             val favs = currentSourceChannels.filter { it.isFavorite }
             if (favs.isEmpty()) currentSourceChannels else favs
         } else {
             currentSourceChannels
         }
+        val q = normalizeForSearch(channelSearchQuery)
+        if (q.length >= 3) {
+            baseList.filter { ch ->
+                normalizeForSearch(ch.name).contains(q) || normalizeForSearch(ch.group).contains(q)
+            }
+        } else {
+            baseList
+        }
     }
 
     var activeChannelId by remember { mutableStateOf(displayedChannels.firstOrNull()?.id ?: "") }
 
+    // Arama yapılmıyorken liste değişirse ilk kanala geç; arama yapılırken izlenen yayını kesme
     LaunchedEffect(activeSourceId, isActiveSourceLocked) {
-        if (!isActiveSourceLocked && displayedChannels.isNotEmpty() && displayedChannels.none { it.id == activeChannelId }) {
-            activeChannelId = displayedChannels.first().id
+        if (!isActiveSourceLocked && currentSourceChannels.isNotEmpty() && currentSourceChannels.none { it.id == activeChannelId }) {
+            activeChannelId = currentSourceChannels.first().id
         }
     }
 
-    val selectedIndex = remember(displayedChannels, activeChannelId) {
+    // Oynatılan kanal her zaman tam kaynak listesinden bulunur (arama kutusuna yazı yazarken yayın kesilmez)
+    val playingChannel = remember(currentSourceChannels, activeChannelId) {
+        currentSourceChannels.find { it.id == activeChannelId } ?: currentSourceChannels.firstOrNull()
+    }
+
+    val selectedIndexInDisplayed = remember(displayedChannels, activeChannelId) {
         val idx = displayedChannels.indexOfFirst { it.id == activeChannelId }
+        if (idx >= 0) idx else 0
+    }
+
+    val selectedIndexInFull = remember(currentSourceChannels, activeChannelId) {
+        val idx = currentSourceChannels.indexOfFirst { it.id == activeChannelId }
         if (idx >= 0) idx else 0
     }
 
@@ -708,10 +891,63 @@ fun IsikTvApp() {
     }
     var brightness by remember { mutableFloatStateOf(0.5f) }
     var gestureIndicatorText by remember { mutableStateOf<String?>(null) }
+    var gestureIndicatorTrigger by remember { mutableIntStateOf(0) }
     var orientationMode by remember { mutableStateOf(prefs.getString("orientation", "auto") ?: "auto") }
 
     var updateStatus by remember { mutableStateOf("Sürüm kontrol ediliyor...") }
     var latestReleaseUrl by remember { mutableStateOf<String?>(null) }
+
+    // 1. Ses ve Parlaklık bildiriminin 1.5 saniye sonra otomatik kaybolması
+    LaunchedEffect(gestureIndicatorTrigger) {
+        if (gestureIndicatorText != null) {
+            delay(1500)
+            gestureIndicatorText = null
+        }
+    }
+
+    fun showTransientIndicator(text: String) {
+        gestureIndicatorText = text
+        gestureIndicatorTrigger++
+    }
+
+    fun setVideoAspectMode(mode: VideoAspectMode, showToast: Boolean = true) {
+        aspectMode = mode
+        prefs.edit().putString("video_aspect_mode", mode.code).apply()
+        if (showToast) {
+            showTransientIndicator("Format: ${mode.label}")
+        }
+    }
+
+    fun cycleVideoAspectMode() {
+        val all = VideoAspectMode.entries
+        val next = all[(all.indexOf(aspectMode) + 1) % all.size]
+        setVideoAspectMode(next, showToast = true)
+    }
+
+    fun toggleStreamDownload(channel: TvChannel) {
+        if (recordingJob != null) {
+            recordingJob?.cancel()
+            recordingJob = null
+            recordingChannelName = null
+            Toast.makeText(context, "Yayın kaydı durduruldu", Toast.LENGTH_SHORT).show()
+        } else {
+            recordingChannelName = channel.name
+            recordedBytes = 0L
+            Toast.makeText(context, "'${channel.name}' Downloads klasörüne kaydediliyor...", Toast.LENGTH_SHORT).show()
+            recordingJob = scope.launch {
+                recordOrDownloadStream(
+                    context = context,
+                    channel = channel,
+                    onStatusUpdate = { _, bytes -> recordedBytes = bytes },
+                    onFinished = { msg ->
+                        recordingJob = null
+                        recordingChannelName = null
+                        Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
+                    }
+                )
+            }
+        }
+    }
 
     fun toggleTouchGestures(enabled: Boolean) {
         isTouchGesturesEnabled = enabled
@@ -726,7 +962,7 @@ fun IsikTvApp() {
             if (isActiveSourceLocked) {
                 try { unlockButtonFocusRequester.requestFocus() } catch (_: Exception) {}
             } else if (displayedChannels.isNotEmpty()) {
-                val targetIdx = selectedIndex.coerceIn(0, displayedChannels.lastIndex)
+                val targetIdx = selectedIndexInDisplayed.coerceIn(0, displayedChannels.lastIndex)
                 try {
                     channelListState.scrollToItem(targetIdx)
                     delay(50)
@@ -789,7 +1025,7 @@ fun IsikTvApp() {
 
     fun switchToNextChannel() {
         if (displayedChannels.isEmpty()) return
-        val nextIdx = (selectedIndex + 1) % displayedChannels.size
+        val nextIdx = (selectedIndexInDisplayed + 1) % displayedChannels.size
         val nextCh = displayedChannels[nextIdx]
         activeChannelId = nextCh.id
         channelOsdBannerText = "${nextIdx + 1}. ${nextCh.name}"
@@ -800,7 +1036,7 @@ fun IsikTvApp() {
 
     fun switchToPreviousChannel() {
         if (displayedChannels.isEmpty()) return
-        val prevIdx = if (selectedIndex - 1 < 0) displayedChannels.size - 1 else selectedIndex - 1
+        val prevIdx = if (selectedIndexInDisplayed - 1 < 0) displayedChannels.size - 1 else selectedIndexInDisplayed - 1
         val prevCh = displayedChannels[prevIdx]
         activeChannelId = prevCh.id
         channelOsdBannerText = "${prevIdx + 1}. ${prevCh.name}"
@@ -984,7 +1220,7 @@ fun IsikTvApp() {
             audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, targetStep, 0)
         }
         val pct = (clamped * 100).roundToInt()
-        gestureIndicatorText = "Ses: %$pct"
+        showTransientIndicator("Ses: %$pct")
     }
 
     fun stepVolume(deltaStep: Int) {
@@ -1002,7 +1238,7 @@ fun IsikTvApp() {
             win.attributes = lp
         }
         val pct = (newBright * 100).roundToInt()
-        gestureIndicatorText = "Parlaklık: %$pct"
+        showTransientIndicator("Parlaklık: %$pct")
     }
 
     fun openInExternalPlayer(channel: TvChannel) {
@@ -1042,6 +1278,7 @@ fun IsikTvApp() {
                 if (cleanPin.isEmpty()) {
                     activeSourceId = newId
                     activeChannelId = parsed.first().id
+                    channelSearchQuery = ""
                 }
                 showOnlyFavorites = false
                 Toast.makeText(context, "'$finalTitle' eklendi (${parsed.size} kanal)", Toast.LENGTH_SHORT).show()
@@ -1084,8 +1321,6 @@ fun IsikTvApp() {
         }
     }
 
-    val currentChannel = displayedChannels.getOrNull(selectedIndex)
-
     val exoPlayer = remember {
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(8000, 25000, 600, 1200)
@@ -1106,10 +1341,10 @@ fun IsikTvApp() {
             }
     }
 
-    DisposableEffect(exoPlayer, currentChannel?.id) {
+    DisposableEffect(exoPlayer, playingChannel?.id) {
         val listener = object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
-                val norm = normalizeChannelNameForSort(currentChannel?.name ?: "")
+                val norm = normalizeChannelNameForSort(playingChannel?.name ?: "")
                 if (!hasTriedBackupStream && norm.contains("show")) {
                     hasTriedBackupStream = true
                     streamStatusText = "Yedek sunucuya geçiliyor..."
@@ -1170,6 +1405,7 @@ fun IsikTvApp() {
 
     fun exitApplication() {
         try {
+            recordingJob?.cancel()
             exoPlayer.stop()
             exoPlayer.release()
         } catch (_: Exception) {
@@ -1177,12 +1413,12 @@ fun IsikTvApp() {
         activity?.finishAffinity()
     }
 
-    LaunchedEffect(currentChannel?.id, currentChannel?.streamUrl) {
-        if (currentChannel != null) {
+    LaunchedEffect(playingChannel?.id, playingChannel?.streamUrl) {
+        if (playingChannel != null) {
             hasTriedBackupStream = false
             streamStatusText = "Bağlanıyor..."
             connectionQuality = if (isNetworkAvailable(context)) ConnectionQuality.MODERATE else ConnectionQuality.POOR
-            val mediaItem = MediaItem.fromUri(currentChannel.streamUrl)
+            val mediaItem = MediaItem.fromUri(playingChannel.streamUrl)
             exoPlayer.setMediaItem(mediaItem)
             exoPlayer.prepare()
             exoPlayer.playWhenReady = true
@@ -1191,7 +1427,10 @@ fun IsikTvApp() {
     }
 
     DisposableEffect(Unit) {
-        onDispose { exoPlayer.release() }
+        onDispose {
+            recordingJob?.cancel()
+            exoPlayer.release()
+        }
     }
 
     BackHandler(enabled = true) {
@@ -1201,6 +1440,7 @@ fun IsikTvApp() {
             pendingUnlockSource != null -> pendingUnlockSource = null
             editingChannel != null -> editingChannel = null
             activeDialog != null -> activeDialog = null
+            channelSearchQuery.isNotEmpty() -> channelSearchQuery = ""
             isChannelDrawerOpen -> closeDrawerAndRestoreFocus()
             isControlsVisible -> {
                 isControlsVisible = false
@@ -1227,7 +1467,7 @@ fun IsikTvApp() {
                     val code = event.nativeKeyEvent.keyCode
 
                     val digit = keyCodeToDigit(code)
-                    if (digit != null) {
+                    if (digit != null && !isChannelDrawerOpen) {
                         if (typedChannelDigits.length < 4) {
                             typedChannelDigits += digit
                         } else {
@@ -1332,31 +1572,75 @@ fun IsikTvApp() {
                 if (!isControlsVisible) isChannelDrawerOpen = false
             }
     ) {
-        // Video Oynatıcı
+        // Video Oynatıcı (Seçilen 16:9 / 4:3 / Sığdır / Doldur / Zoom formatıyla)
+        val playerContainerModifier = when (aspectMode) {
+            VideoAspectMode.RATIO_16_9 -> Modifier
+                .align(Alignment.Center)
+                .fillMaxWidth()
+                .aspectRatio(16f / 9f)
+            VideoAspectMode.RATIO_4_3 -> Modifier
+                .align(Alignment.Center)
+                .fillMaxHeight()
+                .aspectRatio(4f / 3f)
+            else -> Modifier.fillMaxSize()
+        }
+
+        val targetResizeMode = when (aspectMode) {
+            VideoAspectMode.FIT -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+            VideoAspectMode.FILL, VideoAspectMode.RATIO_16_9, VideoAspectMode.RATIO_4_3 -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+            VideoAspectMode.ZOOM -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+        }
+
         AndroidView(
             factory = { ctx ->
                 PlayerView(ctx).apply {
                     player = exoPlayer
                     useController = false
+                    resizeMode = targetResizeMode
                 }
             },
-            modifier = Modifier.fillMaxSize()
+            update = { view ->
+                if (view.resizeMode != targetResizeMode) {
+                    view.resizeMode = targetResizeMode
+                }
+            },
+            modifier = playerContainerModifier
         )
 
-        // Sağ Üst Köşede Minimal Bağlantı Durum Noktası (Yeşil / Sarı / Kırmızı)
+        // Sağ Üst Köşede Minimal Bağlantı Durum Noktası + Kayıt Göstergesi
         val dotColor = when (connectionQuality) {
             ConnectionQuality.GOOD -> Color(0xFF00E676)
             ConnectionQuality.MODERATE -> Color(0xFFFFD600)
             ConnectionQuality.POOR -> Color(0xFFFF1744)
         }
-        Box(
+        Row(
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .padding(top = if (isControlsVisible) 66.dp else 14.dp, end = 14.dp)
-                .size(10.dp)
-                .background(dotColor, CircleShape)
-                .border(1.dp, Color(0xAA000000), CircleShape)
-        )
+                .padding(top = if (isControlsVisible) 66.dp else 14.dp, end = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            if (recordingChannelName != null) {
+                val mbText = String.format(Locale.US, "%.1f MB", recordedBytes / (1024f * 1024f))
+                Row(
+                    modifier = Modifier
+                        .background(Color(0xCCE50914), RoundedCornerShape(10.dp))
+                        .clickable { playingChannel?.let { toggleStreamDownload(it) } }
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Box(modifier = Modifier.size(7.dp).background(Color.White, CircleShape))
+                    Text("REC $mbText", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+            Box(
+                modifier = Modifier
+                    .size(10.dp)
+                    .background(dotColor, CircleShape)
+                    .border(1.dp, Color(0xAA000000), CircleShape)
+            )
+        }
 
         // Sağ Üstte Rakam Girişi ve Kanal Geçiş OSD Göstergesi
         if (typedChannelDigits.isNotEmpty() || channelOsdBannerText != null) {
@@ -1368,7 +1652,7 @@ fun IsikTvApp() {
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(top = if (isControlsVisible) 84.dp else 32.dp, end = 24.dp)
+                    .padding(top = if (isControlsVisible) 88.dp else 34.dp, end = 24.dp)
                     .background(Color(0xE6121212), RoundedCornerShape(12.dp))
                     .border(2.dp, Color(0xFFE50914), RoundedCornerShape(12.dp))
                     .padding(horizontal = 20.dp, vertical = 12.dp)
@@ -1401,7 +1685,7 @@ fun IsikTvApp() {
             }
         }
 
-        // Ses / Parlaklık Kaydırma Göstergesi
+        // Ses / Parlaklık / Ekran Formatı Geçici Göstergesi (1.5 sn sonra otomatik kaybolur)
         if (gestureIndicatorText != null) {
             Box(
                 modifier = Modifier
@@ -1425,7 +1709,7 @@ fun IsikTvApp() {
                     .fillMaxWidth()
                     .align(Alignment.TopCenter)
                     .background(Color(0xD90A0A0A))
-                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -1436,6 +1720,8 @@ fun IsikTvApp() {
                     TvFocusableIconButton(
                         icon = Icons.Default.List,
                         contentDescription = "Kanal Listesi",
+                        size = 34.dp,
+                        iconSize = 18.dp,
                         onClick = {
                             if (isChannelDrawerOpen) closeDrawerAndRestoreFocus()
                             else openDrawerWithFocus()
@@ -1444,9 +1730,9 @@ fun IsikTvApp() {
                     Spacer(modifier = Modifier.width(6.dp))
                     Column {
                         Text(
-                            text = "${selectedIndex + 1}. ${currentChannel?.name ?: "IŞIK TV"}",
+                            text = "${selectedIndexInFull + 1}. ${playingChannel?.name ?: "IŞIK TV"}",
                             color = Color.White,
-                            fontSize = 15.sp,
+                            fontSize = 14.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -1454,45 +1740,56 @@ fun IsikTvApp() {
                         Text(
                             text = "${activeSource.title} • $streamStatusText • v${BuildConfig.VERSION_NAME}",
                             color = Color(0xFFAAAAAA),
-                            fontSize = 11.sp,
+                            fontSize = 10.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (currentChannel != null) {
+                Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (playingChannel != null) {
                         TvFocusableIconButton(
-                            icon = if (currentChannel.isFavorite) Icons.Filled.Star else Icons.Outlined.StarOutline,
+                            icon = if (playingChannel.isFavorite) Icons.Filled.Star else Icons.Outlined.StarOutline,
                             contentDescription = "Favori",
-                            tint = if (currentChannel.isFavorite) Color(0xFFFFD54F) else Color.White,
-                            size = 34.dp,
-                            iconSize = 18.dp,
-                            onClick = { toggleFavorite(currentChannel.id) }
+                            tint = if (playingChannel.isFavorite) Color(0xFFFFD54F) else Color.White,
+                            size = 32.dp,
+                            iconSize = 17.dp,
+                            onClick = { toggleFavorite(playingChannel.id) }
                         )
                     }
-                    // Dokunmatik Kaydırma (Ses/Parlaklık) Aç/Kapat Toggle Butonu
+                    // Dokunmatik Kaydırma Aç/Kapat Toggle
                     TvFocusableIconButton(
                         icon = if (isTouchGesturesEnabled) Icons.Default.TouchApp else Icons.Default.DoNotTouch,
                         contentDescription = "Kaydırma Kontrollerini Aç/Kapat",
                         tint = if (isTouchGesturesEnabled) Color(0xFF81C784) else Color(0xFFFF8A80),
-                        size = 34.dp,
-                        iconSize = 18.dp,
+                        size = 32.dp,
+                        iconSize = 17.dp,
                         onClick = { toggleTouchGestures(!isTouchGesturesEnabled) }
                     )
+                    // Yayın İndir / Kaydet (Download) Butonu
+                    TvFocusableIconButton(
+                        icon = if (recordingChannelName != null) Icons.Default.StopCircle else Icons.Default.Download,
+                        contentDescription = "Yayını İndir / Kaydet",
+                        tint = if (recordingChannelName != null) Color(0xFFFF5252) else Color(0xFF64B5F6),
+                        size = 32.dp,
+                        iconSize = 17.dp,
+                        onClick = { playingChannel?.let { toggleStreamDownload(it) } }
+                    )
+                    // Harici Oynatıcıda Aç Butonu
                     TvFocusableIconButton(
                         icon = Icons.Default.OpenInNew,
                         contentDescription = "Harici Oynatıcı",
-                        size = 34.dp,
-                        iconSize = 18.dp,
-                        onClick = { currentChannel?.let { openInExternalPlayer(it) } }
+                        size = 32.dp,
+                        iconSize = 17.dp,
+                        onClick = { playingChannel?.let { openInExternalPlayer(it) } }
                     )
+                    // Ekran Döndür Butonu
                     TvFocusableIconButton(
                         icon = Icons.Default.ScreenRotation,
                         contentDescription = "Ekran Döndür",
-                        size = 34.dp,
-                        iconSize = 18.dp,
+                        size = 32.dp,
+                        iconSize = 17.dp,
                         onClick = {
                             val nextMode = when (orientationMode) {
                                 "auto" -> "landscape"
@@ -1505,35 +1802,37 @@ fun IsikTvApp() {
                                 "portrait" -> "Dikey Mod"
                                 else -> "Otomatik Döndürme"
                             }
-                            Toast.makeText(context, label, Toast.LENGTH_SHORT).show()
+                            showTransientIndicator(label)
                         }
                     )
+                    // Ayarlar & Menü Butonu
                     TvFocusableIconButton(
                         icon = Icons.Default.Settings,
                         contentDescription = "Menü ve Ayarlar",
-                        size = 34.dp,
-                        iconSize = 18.dp,
+                        size = 32.dp,
+                        iconSize = 17.dp,
                         focusRequester = settingsButtonFocusRequester,
                         onClick = { activeDialog = "menu" }
                     )
+                    // Çıkış Butonu
                     TvFocusableIconButton(
                         icon = Icons.Default.PowerSettingsNew,
                         contentDescription = "Çıkış",
                         tint = Color(0xFFFF5252),
-                        size = 34.dp,
-                        iconSize = 18.dp,
+                        size = 32.dp,
+                        iconSize = 17.dp,
                         onClick = { activeDialog = "exit_confirm" }
                     )
                 }
             }
 
-            // Alt Oynatma Kontrolleri
+            // Alt Oynatma Kontrolleri (Ekran En-Boy Oranı 16:9 / 4:3 Butonu Dahil)
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .align(Alignment.BottomCenter)
                     .background(Color(0xD90A0A0A))
-                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -1579,6 +1878,13 @@ fun IsikTvApp() {
                             changeBrightness(nextB - brightness)
                         }
                     )
+                    // Ekran En-Boy Oranı (16:9 / 4:3 / Sığdır / Doldur / Zoom) Butonu
+                    TvFocusableIconButton(
+                        icon = Icons.Default.AspectRatio,
+                        contentDescription = "Ekran Formatı (16:9 / 4:3)",
+                        tint = if (aspectMode != VideoAspectMode.FIT) Color(0xFFFFD54F) else Color.White,
+                        onClick = { cycleVideoAspectMode() }
+                    )
                     TvFocusableIconButton(
                         icon = Icons.Default.SkipNext,
                         contentDescription = "Sonraki Kanal",
@@ -1588,7 +1894,7 @@ fun IsikTvApp() {
             }
         }
 
-        // Sol Kanal Listesi Paneli
+        // Sol Kanal Listesi Paneli (3 Harf ve Üzeri Canlı Arama Kutusu Dahil)
         if (isChannelDrawerOpen) {
             Column(
                 modifier = Modifier
@@ -1640,11 +1946,12 @@ fun IsikTvApp() {
                     }
                 }
 
+                // Çoklu M3U Liste Seçici Şeridi
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState())
-                        .padding(vertical = 8.dp),
+                        .padding(vertical = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     sources.forEach { src ->
@@ -1675,6 +1982,7 @@ fun IsikTvApp() {
                                     } else {
                                         activeSourceId = src.id
                                         showOnlyFavorites = false
+                                        channelSearchQuery = ""
                                     }
                                 }
                                 .padding(horizontal = 10.dp, vertical = 6.dp)
@@ -1699,11 +2007,12 @@ fun IsikTvApp() {
                     }
                 }
 
+                // Tümü / Favoriler Sekmeleri
                 val favCount = remember(currentSourceChannels) { currentSourceChannels.count { it.isFavorite } }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(bottom = 8.dp),
+                        .padding(bottom = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     FilterChipButton(
@@ -1723,6 +2032,57 @@ fun IsikTvApp() {
                             }
                         },
                         modifier = Modifier.weight(1f)
+                    )
+                }
+
+                // Kanal Arama Kutusu (3 harf ve üzeri yazıldığında filtreler)
+                if (!isActiveSourceLocked) {
+                    OutlinedTextField(
+                        value = channelSearchQuery,
+                        onValueChange = { channelSearchQuery = it },
+                        singleLine = true,
+                        placeholder = {
+                            Text(
+                                text = "Kanal ara (en az 3 harf)...",
+                                color = Color.Gray,
+                                fontSize = 12.sp
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = Icons.Default.Search,
+                                contentDescription = "Ara",
+                                tint = if (channelSearchQuery.trim().length >= 3) Color(0xFFE50914) else Color.Gray,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        },
+                        trailingIcon = {
+                            if (channelSearchQuery.isNotEmpty()) {
+                                IconButton(
+                                    onClick = { channelSearchQuery = "" },
+                                    modifier = Modifier.size(24.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "Temizle",
+                                        tint = Color.LightGray,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        },
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedTextColor = Color.White,
+                            unfocusedTextColor = Color.White,
+                            focusedBorderColor = Color(0xFFE50914),
+                            unfocusedBorderColor = Color(0xFF333333),
+                            focusedContainerColor = Color(0xFF1A1A1A),
+                            unfocusedContainerColor = Color(0xFF161616)
+                        ),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 8.dp)
                     )
                 }
 
@@ -1751,6 +2111,20 @@ fun IsikTvApp() {
                             }
                         )
                     }
+                } else if (displayedChannels.isEmpty() && channelSearchQuery.trim().length >= 3) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Color(0xFF1A1A1A), RoundedCornerShape(8.dp))
+                            .padding(16.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "'$channelSearchQuery' ile eşleşen kanal bulunamadı",
+                            color = Color.LightGray,
+                            fontSize = 13.sp
+                        )
+                    }
                 } else {
                     LazyColumn(
                         state = channelListState,
@@ -1760,7 +2134,7 @@ fun IsikTvApp() {
                         itemsIndexed(displayedChannels) { index, channel ->
                             var isFocused by remember { mutableStateOf(false) }
                             val isSelected = channel.id == activeChannelId
-                            val itemFocusMod = if (index == selectedIndex) {
+                            val itemFocusMod = if (index == selectedIndexInDisplayed) {
                                 Modifier.focusRequester(activeChannelFocusRequester)
                             } else {
                                 Modifier
@@ -1932,6 +2306,7 @@ fun IsikTvApp() {
                                 unlockedSourceIds = unlockedSourceIds + targetSrc.id
                                 activeSourceId = targetSrc.id
                                 showOnlyFavorites = false
+                                channelSearchQuery = ""
                                 pendingUnlockSource = null
                                 Toast.makeText(context, "Kilit açıldı", Toast.LENGTH_SHORT).show()
                             } else {
@@ -2112,11 +2487,17 @@ fun IsikTvApp() {
                         MenuRowButton("Aktif Kanal Listesini Düzenle (Sırala / Sil)") {
                             activeDialog = "edit_channels"
                         }
+                        MenuRowButton(
+                            title = if (recordingChannelName != null) "Yayın Kaydını Durdur ($recordingChannelName)" else "Aktif Yayını İndir / Kaydet (Downloads)"
+                        ) {
+                            activeDialog = null
+                            playingChannel?.let { toggleStreamDownload(it) }
+                        }
                         MenuRowButton("Harici Oynatıcıda Aç (VLC / MX)") {
                             activeDialog = null
-                            currentChannel?.let { openInExternalPlayer(it) }
+                            playingChannel?.let { openInExternalPlayer(it) }
                         }
-                        MenuRowButton("Ayarlar (Dokunmatik Kilidi & Güncelleme)") {
+                        MenuRowButton("Ayarlar (16:9 Format, Kaydırma Kilidi & Güncelleme)") {
                             activeDialog = "settings"
                         }
                         MenuRowButton("Değişiklik Geçmişi (Changelog)") {
@@ -2338,7 +2719,7 @@ fun IsikTvApp() {
             )
         }
 
-        // AYARLAR SAYFASI (Dokunmatik Kaydırma Toggle + Açılış Listesi + Güncelleme)
+        // AYARLAR SAYFASI (Ekran Formatı 16:9 / 4:3 + Kaydırma Kilidi + Açılış Listesi + Güncelleme)
         if (activeDialog == "settings") {
             AlertDialog(
                 onDismissRequest = { activeDialog = null },
@@ -2347,9 +2728,51 @@ fun IsikTvApp() {
                 text = {
                     Column(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
-                        modifier = Modifier.verticalScroll(rememberScrollState())
+                        modifier = Modifier
+                            .height(380.dp)
+                            .verticalScroll(rememberScrollState())
                     ) {
-                        // Mobil Dokunmatik Kaydırma Kontrolleri Toggle
+                        // 1. Ekran En-Boy Oranı / Format Seçimi
+                        Text("Ekran Formatı (En-Boy Oranı):", color = Color(0xFFFFD54F), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            VideoAspectMode.entries.forEachIndexed { idx, mode ->
+                                var modeFocused by remember { mutableStateOf(false) }
+                                val isSelectedMode = mode == aspectMode
+                                val itemMod = if (idx == 0) Modifier.focusRequester(settingsFirstItemFocusRequester) else Modifier
+                                Row(
+                                    modifier = itemMod
+                                        .fillMaxWidth()
+                                        .onFocusChanged { modeFocused = it.isFocused }
+                                        .focusable()
+                                        .background(
+                                            color = when {
+                                                modeFocused -> Color(0xFFE50914)
+                                                isSelectedMode -> Color(0xFF3A1518)
+                                                else -> Color(0xFF242424)
+                                            },
+                                            shape = RoundedCornerShape(8.dp)
+                                        )
+                                        .border(
+                                            width = if (modeFocused) 2.dp else if (isSelectedMode) 1.dp else 0.dp,
+                                            color = if (modeFocused) Color.White else Color(0xFFE50914),
+                                            shape = RoundedCornerShape(8.dp)
+                                        )
+                                        .clickable { setVideoAspectMode(mode, showToast = true) }
+                                        .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(mode.label, color = Color.White, fontSize = 13.sp)
+                                    if (isSelectedMode) {
+                                        Icon(Icons.Default.CheckCircle, contentDescription = "Seçili", tint = Color.White, modifier = Modifier.size(18.dp))
+                                    }
+                                }
+                            }
+                        }
+
+                        HorizontalDivider(color = Color.DarkGray)
+
+                        // 2. Mobil Dokunmatik Kaydırma Kontrolleri Toggle
                         Text("Dokunmatik Kaydırma Kontrolleri:", color = Color(0xFFFFD54F), fontSize = 13.sp, fontWeight = FontWeight.Bold)
                         Row(
                             modifier = Modifier
@@ -2380,14 +2803,14 @@ fun IsikTvApp() {
 
                         HorizontalDivider(color = Color.DarkGray)
 
+                        // 3. Açılışta Varsayılan Liste
                         Text("Açılışta Varsayılan Liste:", color = Color(0xFFFFD54F), fontSize = 13.sp, fontWeight = FontWeight.Bold)
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            sources.forEachIndexed { idx, src ->
+                            sources.forEach { src ->
                                 var itemFocused by remember { mutableStateOf(false) }
                                 val isSelectedStartup = src.id == startupSourceId
-                                val itemMod = if (idx == 0) Modifier.focusRequester(settingsFirstItemFocusRequester) else Modifier
                                 Row(
-                                    modifier = itemMod
+                                    modifier = Modifier
                                         .fillMaxWidth()
                                         .onFocusChanged { itemFocused = it.isFocused }
                                         .focusable()
@@ -2422,6 +2845,7 @@ fun IsikTvApp() {
 
                         HorizontalDivider(color = Color.DarkGray)
 
+                        // 4. Ekran Yönü
                         Text("Ekran Yönü:", color = Color.LightGray, fontSize = 13.sp)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -2440,6 +2864,7 @@ fun IsikTvApp() {
 
                         HorizontalDivider(color = Color.DarkGray)
 
+                        // 5. Uygulama Güncelleme
                         Text("Uygulama Güncelleme (GitHub):", color = Color.LightGray, fontSize = 13.sp)
                         Text(updateStatus, color = Color.White, fontSize = 13.sp)
 
@@ -2530,12 +2955,12 @@ fun IsikTvApp() {
             )
         }
 
-        // TÜM SÜRÜM GEÇMİŞİ (v1.0 -> v1.9)
+        // TÜM SÜRÜM GEÇMİŞİ (v1.0 -> v2.0)
         if (activeDialog == "changelog") {
             AlertDialog(
                 onDismissRequest = { activeDialog = null },
                 containerColor = Color(0xFF181818),
-                title = { Text("Değişiklik Geçmişi (v1.0 - v1.9)", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp) },
+                title = { Text("Değişiklik Geçmişi (v1.0 - v2.0)", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp) },
                 text = {
                     Column(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -2544,10 +2969,16 @@ fun IsikTvApp() {
                             .verticalScroll(rememberScrollState())
                     ) {
                         ChangelogEntry(
-                            version = "v1.9 (Güncel)",
+                            version = "v2.0 (Güncel)",
                             isCurrent = true,
-                            notes = "• Mobil cihazlar için 'Kaydırarak Ses & Parlaklık' açma/kapama kilidi (üst bar ikonu + Ayarlar anahtarı) eklendi\n" +
-                                    "• Uygulama içi doğrudan APK indirici ve kurucu (FileProvider + Paket Yükleyici) eklendi"
+                            notes = "• Alttaki ses ve parlaklık butonlarına basıldığında ekranda çıkan bildirim 1.5 saniye sonra otomatik kaybolur\n" +
+                                    "• Harici oynatıcı yanına doğrudan yayın indirme / kaydetme (Download / REC) özelliği eklendi\n" +
+                                    "• Ekran formatları seçimi (Sığdır, Tam Ekran Doldur, 16:9, 4:3, Yakınlaştır) eklendi\n" +
+                                    "• Kanal listesine en az 3 harf yazıldığında canlı filtreleme yapan Kanal Arama kutusu eklendi"
+                        )
+                        ChangelogEntry(
+                            version = "v1.9",
+                            notes = "• Mobil cihazlar için 'Kaydırarak Ses & Parlaklık' açma/kapama kilidi ve uygulama içi doğrudan APK indirici eklendi"
                         )
                         ChangelogEntry(
                             version = "v1.8",
