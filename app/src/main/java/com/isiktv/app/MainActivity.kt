@@ -10,6 +10,7 @@ import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.view.KeyEvent
 import android.view.WindowManager
 import android.widget.Toast
@@ -55,6 +56,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.FileProvider
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -70,6 +72,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
@@ -331,14 +335,14 @@ fun saveSourcesToPrefs(prefs: android.content.SharedPreferences, sources: List<M
         obj.put("channels", chArr)
         arr.put(obj)
     }
-    prefs.edit().putString("m3u_sources_v18", arr.toString()).apply()
+    prefs.edit().putString("m3u_sources_v19", arr.toString()).apply()
 }
 
 fun loadSourcesFromPrefs(prefs: android.content.SharedPreferences): List<M3uSource> {
-    val raw = prefs.getString("m3u_sources_v18", null)
+    val raw = prefs.getString("m3u_sources_v19", null)
+        ?: prefs.getString("m3u_sources_v18", null)
         ?: prefs.getString("m3u_sources_v17", null)
         ?: prefs.getString("m3u_sources_v16", null)
-        ?: prefs.getString("m3u_sources_v15", null)
     if (raw == null) {
         return listOf(
             M3uSource(
@@ -412,6 +416,108 @@ fun isNetworkAvailable(context: Context): Boolean {
         val netInfo = cm.activeNetworkInfo
         @Suppress("DEPRECATION")
         return netInfo != null && netInfo.isConnected
+    }
+}
+
+// Sürüm numarası karşılaştırıcı (Örn: "1.10" > "1.9")
+fun isRemoteVersionNewer(remoteVer: String, localVer: String): Boolean {
+    val rParts = remoteVer.removePrefix("v").trim().split(".").map { it.toIntOrNull() ?: 0 }
+    val lParts = localVer.removePrefix("v").trim().split(".").map { it.toIntOrNull() ?: 0 }
+    val maxLen = maxOf(rParts.size, lParts.size)
+    for (i in 0 until maxLen) {
+        val r = rParts.getOrElse(i) { 0 }
+        val l = lParts.getOrElse(i) { 0 }
+        if (r > l) return true
+        if (r < l) return false
+    }
+    return false
+}
+
+// Uygulama içinden doğrudan APK indirip Android Paket Yükleyiciyi tetikler
+suspend fun downloadAndInstallApk(
+    context: Context,
+    apkUrl: String,
+    onProgress: (Int) -> Unit,
+    onError: (String) -> Unit
+) {
+    try {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
+            withContext(Dispatchers.Main) {
+                Toast.makeText(context, "Lütfen IŞIK TV için 'Bilinmeyen uygulamaları yükle' iznini açın ve tekrar deneyin", Toast.LENGTH_LONG).show()
+                val permIntent = Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:${context.packageName}")
+                ).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(permIntent)
+            }
+            return
+        }
+
+        val apkFile = withContext(Dispatchers.IO) {
+            var currentUrl = apkUrl
+            var conn: HttpURLConnection
+            var redirects = 0
+            while (true) {
+                conn = URL(currentUrl).openConnection() as HttpURLConnection
+                conn.instanceFollowRedirects = false
+                conn.connectTimeout = 15000
+                conn.readTimeout = 30000
+                val code = conn.responseCode
+                if (code in 301..308 && redirects < 6) {
+                    val loc = conn.getHeaderField("Location") ?: break
+                    currentUrl = loc
+                    redirects++
+                } else {
+                    break
+                }
+            }
+
+            val totalBytes = conn.contentLength.toLong()
+            val outDir = context.getExternalFilesDir(null) ?: context.cacheDir
+            val targetFile = File(outDir, "ISIK-TV-update.apk")
+            if (targetFile.exists()) targetFile.delete()
+
+            conn.inputStream.use { input ->
+                FileOutputStream(targetFile).use { output ->
+                    val buffer = ByteArray(8192)
+                    var bytesRead: Int
+                    var downloaded = 0L
+                    var lastPct = -1
+                    while (input.read(buffer).also { bytesRead = it } != -1) {
+                        output.write(buffer, 0, bytesRead)
+                        downloaded += bytesRead
+                        if (totalBytes > 0) {
+                            val pct = ((downloaded * 100) / totalBytes).toInt().coerceIn(0, 100)
+                            if (pct != lastPct) {
+                                lastPct = pct
+                                withContext(Dispatchers.Main) { onProgress(pct) }
+                            }
+                        }
+                    }
+                }
+            }
+            targetFile
+        }
+
+        withContext(Dispatchers.Main) {
+            val apkUri = FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                apkFile
+            )
+            val installIntent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(apkUri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(installIntent)
+        }
+    } catch (e: Exception) {
+        withContext(Dispatchers.Main) {
+            onError("İndirme hatası: ${e.localizedMessage ?: "Bağlantı kesildi"}")
+        }
     }
 }
 
@@ -525,10 +631,14 @@ fun IsikTvApp() {
     var showOnlyFavorites by remember { mutableStateOf(false) }
     var syncStatusBadge by remember { mutableStateOf("Canlı Liste") }
 
+    // Mobil dokunmatik kaydırma (ses / parlaklık) kilidi (Toggle)
+    var isTouchGesturesEnabled by remember {
+        mutableStateOf(prefs.getBoolean("touch_gestures_enabled", true))
+    }
+
     var typedChannelDigits by remember { mutableStateOf("") }
     var channelOsdBannerText by remember { mutableStateOf<String?>(null) }
 
-    // Sağ üst minimal bağlantı noktası state'i
     var connectionQuality by remember { mutableStateOf(ConnectionQuality.MODERATE) }
     var hasTriedBackupStream by remember { mutableStateOf(false) }
 
@@ -536,6 +646,8 @@ fun IsikTvApp() {
     var availableUpdateUrl by remember { mutableStateOf<String?>(null) }
     var availableUpdateNotes by remember { mutableStateOf("") }
     var showUpdatePopup by remember { mutableStateOf(false) }
+    var isDownloadingUpdate by remember { mutableStateOf(false) }
+    var downloadProgressPct by remember { mutableIntStateOf(0) }
 
     val activeSource = remember(sources, activeSourceId) {
         sources.find { it.id == activeSourceId } ?: sources.first()
@@ -600,6 +712,13 @@ fun IsikTvApp() {
 
     var updateStatus by remember { mutableStateOf("Sürüm kontrol ediliyor...") }
     var latestReleaseUrl by remember { mutableStateOf<String?>(null) }
+
+    fun toggleTouchGestures(enabled: Boolean) {
+        isTouchGesturesEnabled = enabled
+        prefs.edit().putBoolean("touch_gestures_enabled", enabled).apply()
+        val msg = if (enabled) "Kaydırarak ses/parlaklık: AÇIK" else "Kaydırarak ses/parlaklık: KİLİTLİ"
+        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+    }
 
     LaunchedEffect(isChannelDrawerOpen, activeSourceId, isActiveSourceLocked, focusRequestTrigger) {
         if (isChannelDrawerOpen && activeDialog == null && pendingUnlockSource == null) {
@@ -830,7 +949,7 @@ fun IsikTvApp() {
                 }
 
                 val cleanTag = tagName.removePrefix("v").trim()
-                if (cleanTag.isNotEmpty() && cleanTag != BuildConfig.VERSION_NAME) {
+                if (cleanTag.isNotEmpty() && isRemoteVersionNewer(cleanTag, BuildConfig.VERSION_NAME)) {
                     updateStatus = "Yeni sürüm mevcut: v$cleanTag"
                     latestReleaseUrl = downloadUrl
                     availableUpdateVersion = "v$cleanTag"
@@ -967,15 +1086,9 @@ fun IsikTvApp() {
 
     val currentChannel = displayedChannels.getOrNull(selectedIndex)
 
-    // Hızlı kanal açılışı (600ms ilk kare tamponu) ve tarayıcı User-Agent destekli ExoPlayer
     val exoPlayer = remember {
         val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(
-                8000,   // minBufferMs
-                25000,  // maxBufferMs
-                600,    // bufferForPlaybackMs (hızlı ilk kare açılışı)
-                1200    // bufferForPlaybackAfterRebufferMs
-            )
+            .setBufferDurationsMs(8000, 25000, 600, 1200)
             .build()
 
         val httpDataSourceFactory = DefaultHttpDataSource.Factory()
@@ -997,7 +1110,6 @@ fun IsikTvApp() {
         val listener = object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
                 val norm = normalizeChannelNameForSort(currentChannel?.name ?: "")
-                // Show TV hata verirse veya ilk kaynak açılmazsa otomatik yedek akışa geç
                 if (!hasTriedBackupStream && norm.contains("show")) {
                     hasTriedBackupStream = true
                     streamStatusText = "Yedek sunucuya geçiliyor..."
@@ -1035,7 +1147,6 @@ fun IsikTvApp() {
         }
     }
 
-    // Periyodik bağlantı & tampon sağlığı izleyici (sağ üst nokta rengini anlık günceller)
     LaunchedEffect(exoPlayer) {
         while (true) {
             delay(2000)
@@ -1197,19 +1308,21 @@ fun IsikTvApp() {
                     }
                 } else false
             }
-            .pointerInput(Unit) {
-                detectDragGestures(
-                    onDragEnd = { gestureIndicatorText = null },
-                    onDragCancel = { gestureIndicatorText = null }
-                ) { change, dragAmount ->
-                    change.consume()
-                    val width = size.width
-                    val isLeftSide = change.position.x < width / 2f
-                    if (kotlin.math.abs(dragAmount.y) > kotlin.math.abs(dragAmount.x)) {
-                        if (isLeftSide) {
-                            changeBrightness(-dragAmount.y / 800f)
-                        } else {
-                            setSmoothVolume(smoothVolumeLevel + (-dragAmount.y / 800f))
+            .pointerInput(isTouchGesturesEnabled) {
+                if (isTouchGesturesEnabled) {
+                    detectDragGestures(
+                        onDragEnd = { gestureIndicatorText = null },
+                        onDragCancel = { gestureIndicatorText = null }
+                    ) { change, dragAmount ->
+                        change.consume()
+                        val width = size.width
+                        val isLeftSide = change.position.x < width / 2f
+                        if (kotlin.math.abs(dragAmount.y) > kotlin.math.abs(dragAmount.x)) {
+                            if (isLeftSide) {
+                                changeBrightness(-dragAmount.y / 800f)
+                            } else {
+                                setSmoothVolume(smoothVolumeLevel + (-dragAmount.y / 800f))
+                            }
                         }
                     }
                 }
@@ -1230,11 +1343,11 @@ fun IsikTvApp() {
             modifier = Modifier.fillMaxSize()
         )
 
-        // Sağ Üst Köşede Dikkati Dağıtmayan Minimal Bağlantı Durum Noktası (Yeşil / Sarı / Kırmızı)
+        // Sağ Üst Köşede Minimal Bağlantı Durum Noktası (Yeşil / Sarı / Kırmızı)
         val dotColor = when (connectionQuality) {
-            ConnectionQuality.GOOD -> Color(0xFF00E676)     // Yeşil: İyi bağlantı
-            ConnectionQuality.MODERATE -> Color(0xFFFFD600) // Sarı: Orta / Tampon dolduruyor
-            ConnectionQuality.POOR -> Color(0xFFFF1744)     // Kırmızı: Düşük hız veya bağlantı yok
+            ConnectionQuality.GOOD -> Color(0xFF00E676)
+            ConnectionQuality.MODERATE -> Color(0xFFFFD600)
+            ConnectionQuality.POOR -> Color(0xFFFF1744)
         }
         Box(
             modifier = Modifier
@@ -1312,7 +1425,7 @@ fun IsikTvApp() {
                     .fillMaxWidth()
                     .align(Alignment.TopCenter)
                     .background(Color(0xD90A0A0A))
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -1328,12 +1441,12 @@ fun IsikTvApp() {
                             else openDrawerWithFocus()
                         }
                     )
-                    Spacer(modifier = Modifier.width(8.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
                     Column {
                         Text(
                             text = "${selectedIndex + 1}. ${currentChannel?.name ?: "IŞIK TV"}",
                             color = Color.White,
-                            fontSize = 16.sp,
+                            fontSize = 15.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -1348,23 +1461,38 @@ fun IsikTvApp() {
                     }
                 }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (currentChannel != null) {
                         TvFocusableIconButton(
                             icon = if (currentChannel.isFavorite) Icons.Filled.Star else Icons.Outlined.StarOutline,
                             contentDescription = "Favori",
                             tint = if (currentChannel.isFavorite) Color(0xFFFFD54F) else Color.White,
+                            size = 34.dp,
+                            iconSize = 18.dp,
                             onClick = { toggleFavorite(currentChannel.id) }
                         )
                     }
+                    // Dokunmatik Kaydırma (Ses/Parlaklık) Aç/Kapat Toggle Butonu
+                    TvFocusableIconButton(
+                        icon = if (isTouchGesturesEnabled) Icons.Default.TouchApp else Icons.Default.DoNotTouch,
+                        contentDescription = "Kaydırma Kontrollerini Aç/Kapat",
+                        tint = if (isTouchGesturesEnabled) Color(0xFF81C784) else Color(0xFFFF8A80),
+                        size = 34.dp,
+                        iconSize = 18.dp,
+                        onClick = { toggleTouchGestures(!isTouchGesturesEnabled) }
+                    )
                     TvFocusableIconButton(
                         icon = Icons.Default.OpenInNew,
                         contentDescription = "Harici Oynatıcı",
+                        size = 34.dp,
+                        iconSize = 18.dp,
                         onClick = { currentChannel?.let { openInExternalPlayer(it) } }
                     )
                     TvFocusableIconButton(
                         icon = Icons.Default.ScreenRotation,
                         contentDescription = "Ekran Döndür",
+                        size = 34.dp,
+                        iconSize = 18.dp,
                         onClick = {
                             val nextMode = when (orientationMode) {
                                 "auto" -> "landscape"
@@ -1383,6 +1511,8 @@ fun IsikTvApp() {
                     TvFocusableIconButton(
                         icon = Icons.Default.Settings,
                         contentDescription = "Menü ve Ayarlar",
+                        size = 34.dp,
+                        iconSize = 18.dp,
                         focusRequester = settingsButtonFocusRequester,
                         onClick = { activeDialog = "menu" }
                     )
@@ -1390,6 +1520,8 @@ fun IsikTvApp() {
                         icon = Icons.Default.PowerSettingsNew,
                         contentDescription = "Çıkış",
                         tint = Color(0xFFFF5252),
+                        size = 34.dp,
+                        iconSize = 18.dp,
                         onClick = { activeDialog = "exit_confirm" }
                     )
                 }
@@ -1508,7 +1640,6 @@ fun IsikTvApp() {
                     }
                 }
 
-                // Çoklu M3U Liste Seçici Şeridi
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1568,7 +1699,6 @@ fun IsikTvApp() {
                     }
                 }
 
-                // Tümü / Favoriler Sekmeleri
                 val favCount = remember(currentSourceChannels) { currentSourceChannels.count { it.isFavorite } }
                 Row(
                     modifier = Modifier
@@ -1701,10 +1831,10 @@ fun IsikTvApp() {
             }
         }
 
-        // OTOMATİK YENİ GÜNCELLEME UYARI PENCERESİ
+        // UYGULAMA İÇİ DOĞRUDAN İNDİRME VE KURULUM PENCERESİ
         if (showUpdatePopup && availableUpdateVersion != null) {
             AlertDialog(
-                onDismissRequest = { showUpdatePopup = false },
+                onDismissRequest = { if (!isDownloadingUpdate) showUpdatePopup = false },
                 containerColor = Color(0xFF181818),
                 title = {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1714,29 +1844,54 @@ fun IsikTvApp() {
                 },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("IŞIK TV'nin yeni sürümü yayınlandı. Hemen indirip güncelleyebilirsiniz:", color = Color.LightGray, fontSize = 13.sp)
-                        Text(availableUpdateNotes, color = Color.White, fontSize = 12.sp, maxLines = 6, overflow = TextOverflow.Ellipsis)
+                        Text("IŞIK TV'nin yeni sürümü yayınlandı. Uygulama içinden doğrudan indirip kurabilirsiniz:", color = Color.LightGray, fontSize = 13.sp)
+                        Text(availableUpdateNotes, color = Color.White, fontSize = 12.sp, maxLines = 5, overflow = TextOverflow.Ellipsis)
+                        if (isDownloadingUpdate) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            LinearProgressIndicator(
+                                progress = { downloadProgressPct / 100f },
+                                color = Color(0xFFE50914),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Text("İndiriliyor: %$downloadProgressPct", color = Color(0xFFFFD54F), fontSize = 12.sp)
+                        }
                     }
                 },
                 confirmButton = {
-                    TvFocusableActionButton(
-                        text = "Şimdi İndir",
-                        containerColor = Color(0xFFE50914),
-                        onClick = {
-                            showUpdatePopup = false
-                            availableUpdateUrl?.let { url ->
-                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-                                context.startActivity(intent)
+                    if (!isDownloadingUpdate) {
+                        TvFocusableActionButton(
+                            text = "Şimdi İndir ve Kur",
+                            containerColor = Color(0xFFE50914),
+                            onClick = {
+                                val targetUrl = availableUpdateUrl
+                                if (targetUrl != null) {
+                                    isDownloadingUpdate = true
+                                    downloadProgressPct = 0
+                                    scope.launch {
+                                        downloadAndInstallApk(
+                                            context = context,
+                                            apkUrl = targetUrl,
+                                            onProgress = { pct -> downloadProgressPct = pct },
+                                            onError = { errMsg ->
+                                                isDownloadingUpdate = false
+                                                Toast.makeText(context, errMsg, Toast.LENGTH_LONG).show()
+                                            }
+                                        )
+                                        isDownloadingUpdate = false
+                                    }
+                                }
                             }
-                        }
-                    )
+                        )
+                    }
                 },
                 dismissButton = {
-                    TvFocusableActionButton(
-                        text = "Daha Sonra",
-                        containerColor = Color(0xFF2C2C2C),
-                        onClick = { showUpdatePopup = false }
-                    )
+                    if (!isDownloadingUpdate) {
+                        TvFocusableActionButton(
+                            text = "Daha Sonra",
+                            containerColor = Color(0xFF2C2C2C),
+                            onClick = { showUpdatePopup = false }
+                        )
+                    }
                 }
             )
         }
@@ -1961,7 +2116,7 @@ fun IsikTvApp() {
                             activeDialog = null
                             currentChannel?.let { openInExternalPlayer(it) }
                         }
-                        MenuRowButton("Ayarlar (Açılış Listesi & Güncelleme)") {
+                        MenuRowButton("Ayarlar (Dokunmatik Kilidi & Güncelleme)") {
                             activeDialog = "settings"
                         }
                         MenuRowButton("Değişiklik Geçmişi (Changelog)") {
@@ -2183,7 +2338,7 @@ fun IsikTvApp() {
             )
         }
 
-        // AYARLAR SAYFASI
+        // AYARLAR SAYFASI (Dokunmatik Kaydırma Toggle + Açılış Listesi + Güncelleme)
         if (activeDialog == "settings") {
             AlertDialog(
                 onDismissRequest = { activeDialog = null },
@@ -2194,6 +2349,37 @@ fun IsikTvApp() {
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                         modifier = Modifier.verticalScroll(rememberScrollState())
                     ) {
+                        // Mobil Dokunmatik Kaydırma Kontrolleri Toggle
+                        Text("Dokunmatik Kaydırma Kontrolleri:", color = Color(0xFFFFD54F), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(Color(0xFF242424), RoundedCornerShape(8.dp))
+                                .clickable { toggleTouchGestures(!isTouchGesturesEnabled) }
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Kaydırarak Ses & Parlaklık", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    text = if (isTouchGesturesEnabled) "Aktif (Sol: Parlaklık, Sağ: Ses)" else "Kilitli (Yanlış dokunmalar engellendi)",
+                                    color = if (isTouchGesturesEnabled) Color(0xFF81C784) else Color(0xFFFF8A80),
+                                    fontSize = 11.sp
+                                )
+                            }
+                            Switch(
+                                checked = isTouchGesturesEnabled,
+                                onCheckedChange = { toggleTouchGestures(it) },
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = Color.White,
+                                    checkedTrackColor = Color(0xFFE50914)
+                                )
+                            )
+                        }
+
+                        HorizontalDivider(color = Color.DarkGray)
+
                         Text("Açılışta Varsayılan Liste:", color = Color(0xFFFFD54F), fontSize = 13.sp, fontWeight = FontWeight.Bold)
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             sources.forEachIndexed { idx, src ->
@@ -2265,12 +2451,9 @@ fun IsikTvApp() {
                             )
                             if (latestReleaseUrl != null) {
                                 TvFocusableActionButton(
-                                    text = "İndir",
+                                    text = "İndir ve Kur",
                                     containerColor = Color(0xFFE50914),
-                                    onClick = {
-                                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(latestReleaseUrl))
-                                        context.startActivity(intent)
-                                    }
+                                    onClick = { showUpdatePopup = true }
                                 )
                             }
                         }
@@ -2286,7 +2469,7 @@ fun IsikTvApp() {
             )
         }
 
-        // HAKKINDA SAYFASI (Geliştirici Bilgileri En Başta)
+        // HAKKINDA SAYFASI
         if (activeDialog == "about") {
             AlertDialog(
                 onDismissRequest = { activeDialog = null },
@@ -2294,7 +2477,6 @@ fun IsikTvApp() {
                 title = { Text("Hakkında", color = Color.White, fontWeight = FontWeight.Bold) },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        // Geliştirici & İletişim Kartı (En Üstte)
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -2348,12 +2530,12 @@ fun IsikTvApp() {
             )
         }
 
-        // TÜM SÜRÜM GEÇMİŞİ (v1.0 -> v1.8)
+        // TÜM SÜRÜM GEÇMİŞİ (v1.0 -> v1.9)
         if (activeDialog == "changelog") {
             AlertDialog(
                 onDismissRequest = { activeDialog = null },
                 containerColor = Color(0xFF181818),
-                title = { Text("Değişiklik Geçmişi (v1.0 - v1.8)", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp) },
+                title = { Text("Değişiklik Geçmişi (v1.0 - v1.9)", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp) },
                 text = {
                     Column(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -2362,11 +2544,14 @@ fun IsikTvApp() {
                             .verticalScroll(rememberScrollState())
                     ) {
                         ChangelogEntry(
-                            version = "v1.8 (Güncel)",
+                            version = "v1.9 (Güncel)",
                             isCurrent = true,
-                            notes = "• Sağ üst köşeye minimal bağlantı hızı durum noktası eklendi (Yeşil: İyi, Sarı: Orta/Yükleniyor, Kırmızı: Düşük/Kopuk)\n" +
-                                    "• Hızlı ilk kare açılışı (600ms tampon) ve Show TV için otomatik yedek sunucu geçişi eklendi\n" +
-                                    "• Hakkında bölümüne geliştirici iletişim bilgileri ve tüm sürüm geçmişi eklendi"
+                            notes = "• Mobil cihazlar için 'Kaydırarak Ses & Parlaklık' açma/kapama kilidi (üst bar ikonu + Ayarlar anahtarı) eklendi\n" +
+                                    "• Uygulama içi doğrudan APK indirici ve kurucu (FileProvider + Paket Yükleyici) eklendi"
+                        )
+                        ChangelogEntry(
+                            version = "v1.8",
+                            notes = "• Sağ üst köşeye minimal bağlantı hızı durum noktası (Yeşil/Sarı/Kırmızı), Show TV hızlı açılış tamponu ve geliştirici bilgileri eklendi"
                         )
                         ChangelogEntry(
                             version = "v1.7",
