@@ -50,11 +50,13 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -68,6 +70,9 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.FileProvider
 import androidx.documentfile.provider.DocumentFile
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -385,14 +390,14 @@ fun saveSourcesToPrefs(prefs: android.content.SharedPreferences, sources: List<M
         obj.put("channels", chArr)
         arr.put(obj)
     }
-    prefs.edit().putString("m3u_sources_v21", arr.toString()).apply()
+    prefs.edit().putString("m3u_sources_v22", arr.toString()).apply()
 }
 
 fun loadSourcesFromPrefs(prefs: android.content.SharedPreferences): List<M3uSource> {
-    val raw = prefs.getString("m3u_sources_v21", null)
+    val raw = prefs.getString("m3u_sources_v22", null)
+        ?: prefs.getString("m3u_sources_v21", null)
         ?: prefs.getString("m3u_sources_v20", null)
         ?: prefs.getString("m3u_sources_v19", null)
-        ?: prefs.getString("m3u_sources_v18", null)
     if (raw == null) {
         return listOf(
             M3uSource(
@@ -453,6 +458,13 @@ fun keyCodeToDigit(keyCode: Int): String? = when (keyCode) {
     KeyEvent.KEYCODE_8, KeyEvent.KEYCODE_NUMPAD_8 -> "8"
     KeyEvent.KEYCODE_9, KeyEvent.KEYCODE_NUMPAD_9 -> "9"
     else -> null
+}
+
+fun isSelectOrOkKey(keyCode: Int): Boolean {
+    return keyCode == KeyEvent.KEYCODE_DPAD_CENTER ||
+        keyCode == KeyEvent.KEYCODE_ENTER ||
+        keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER ||
+        keyCode == KeyEvent.KEYCODE_BUTTON_A
 }
 
 fun isNetworkAvailable(context: Context): Boolean {
@@ -569,7 +581,6 @@ suspend fun downloadAndInstallApk(
     }
 }
 
-// Ham TS segment dosyasını donanım MediaMuxer ile her cihazda çalışan evrensel MP4'e dönüştürür
 fun remuxTsToMp4(tsFile: File, mp4File: File): Boolean {
     val extractor = MediaExtractor()
     var muxer: MediaMuxer? = null
@@ -630,7 +641,6 @@ fun remuxTsToMp4(tsFile: File, mp4File: File): Boolean {
     }
 }
 
-// Tam anlık canlı noktadan kayıt yapan ve MP4/TS formatında seçilen konuma kaydeden motor
 suspend fun recordOrDownloadStream(
     context: Context,
     channel: TvChannel,
@@ -644,7 +654,6 @@ suspend fun recordOrDownloadStream(
     val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
     val urlLower = channel.streamUrl.lowercase(Locale.ENGLISH)
 
-    // Doğrudan statik video dosyasıysa DownloadManager kullan
     if (!urlLower.contains(".m3u8")) {
         withContext(Dispatchers.Main) {
             try {
@@ -696,7 +705,6 @@ suspend fun recordOrDownloadStream(
                         .map { it.trim() }
                         .filter { it.isNotEmpty() && !it.startsWith("#") }
 
-                    // DVR (6 dakikalık geçmiş) tamponunu atla; ilk açılışta SADECE en son canlı 1 segmenti al!
                     val segLinesToProcess = if (isFirstPoll && allSegLines.size > 1) {
                         val oldOnes = allSegLines.dropLast(1)
                         oldOnes.forEach { oldSeg ->
@@ -735,7 +743,6 @@ suspend fun recordOrDownloadStream(
         } catch (_: Exception) {
         }
 
-        // Kayıt durdurulduğunda dosyayı istenen formata (MP4 veya TS) ve seçilen konuma taşı
         if (!tempTsFile.exists() || tempTsFile.length() == 0L) {
             tempTsFile.delete()
             withContext(Dispatchers.Main) {
@@ -832,6 +839,27 @@ private fun readUrlBytes(urlStr: String): ByteArray {
     return conn.inputStream.use { it.readBytes() }
 }
 
+// Hem dokunmatik tıklamayı hem TV Box kumandasının OK (DPAD_CENTER / ENTER) tuşunu eksiksiz yakalayan yardımcı
+fun Modifier.tvAndTouchClickable(
+    onFocusChange: (Boolean) -> Unit = {},
+    onActivate: () -> Unit
+): Modifier = composed {
+    this
+        .onFocusChanged { onFocusChange(it.isFocused) }
+        .focusable()
+        .onKeyEvent { event ->
+            if (isSelectOrOkKey(event.nativeKeyEvent.keyCode)) {
+                if (event.nativeKeyEvent.action == KeyEvent.ACTION_UP) {
+                    onActivate()
+                }
+                true
+            } else {
+                false
+            }
+        }
+        .clickable { onActivate() }
+}
+
 @Composable
 fun TvFocusableIconButton(
     icon: ImageVector,
@@ -848,8 +876,6 @@ fun TvFocusableIconButton(
     Box(
         modifier = baseMod
             .size(size)
-            .onFocusChanged { isFocused = it.isFocused }
-            .focusable()
             .background(
                 color = if (isFocused) Color(0xFFE50914) else bgColor,
                 shape = CircleShape
@@ -859,7 +885,10 @@ fun TvFocusableIconButton(
                 color = Color.White,
                 shape = CircleShape
             )
-            .clickable { onClick() },
+            .tvAndTouchClickable(
+                onFocusChange = { isFocused = it },
+                onActivate = onClick
+            ),
         contentAlignment = Alignment.Center
     ) {
         Icon(
@@ -884,8 +913,6 @@ fun TvFocusableActionButton(
     val baseMod = if (focusRequester != null) modifier.focusRequester(focusRequester) else modifier
     Box(
         modifier = baseMod
-            .onFocusChanged { isFocused = it.isFocused }
-            .focusable()
             .background(
                 color = if (isFocused) Color(0xFFE50914) else containerColor,
                 shape = RoundedCornerShape(8.dp)
@@ -895,7 +922,10 @@ fun TvFocusableActionButton(
                 color = Color.White,
                 shape = RoundedCornerShape(8.dp)
             )
-            .clickable { onClick() }
+            .tvAndTouchClickable(
+                onFocusChange = { isFocused = it },
+                onActivate = onClick
+            )
             .padding(horizontal = 12.dp, vertical = 9.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -915,6 +945,7 @@ fun TvFocusableActionButton(
 fun IsikTvApp() {
     val context = LocalContext.current
     val activity = context as? Activity
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val prefs = remember { context.getSharedPreferences("isik_tv_prefs", Context.MODE_PRIVATE) }
     val audioManager = remember { context.getSystemService(Context.AUDIO_SERVICE) as AudioManager }
@@ -949,7 +980,6 @@ fun IsikTvApp() {
         mutableStateOf(VideoAspectMode.entries.find { it.code == savedCode } ?: VideoAspectMode.FIT)
     }
 
-    // Kayıt Formatı (.mp4 varsayılan) ve Kayıt Konumu ayarları
     var recordingFormat by remember {
         val savedFmt = prefs.getString("recording_format", "mp4") ?: "mp4"
         mutableStateOf(RecordingFormat.entries.find { it.ext == savedFmt } ?: RecordingFormat.MP4)
@@ -1059,6 +1089,7 @@ fun IsikTvApp() {
     var isControlsVisible by remember { mutableStateOf(true) }
     var activeDialog by remember { mutableStateOf<String?>(null) }
     var focusRequestTrigger by remember { mutableIntStateOf(0) }
+    var uiInteractionTick by remember { mutableIntStateOf(0) }
 
     var newM3uTitle by remember { mutableStateOf("") }
     var newM3uUrl by remember { mutableStateOf("") }
@@ -1085,6 +1116,23 @@ fun IsikTvApp() {
 
     var updateStatus by remember { mutableStateOf("Sürüm kontrol ediliyor...") }
     var latestReleaseUrl by remember { mutableStateOf<String?>(null) }
+
+    val isAnyModalOpen = activeDialog != null || pendingUnlockSource != null || editingChannel != null || showUpdatePopup
+
+    fun registerUserActivity() {
+        uiInteractionTick++
+    }
+
+    // 2. Menü / Kontrol çubuğu / Kanal listesi 6 saniye işlem görmezse otomatik kapanıp tam ekran yayına döner
+    LaunchedEffect(isControlsVisible, isChannelDrawerOpen, uiInteractionTick, isAnyModalOpen, channelSearchQuery) {
+        if ((isControlsVisible || isChannelDrawerOpen) && !isAnyModalOpen && channelSearchQuery.isEmpty()) {
+            delay(6000)
+            isControlsVisible = false
+            isChannelDrawerOpen = false
+            delay(50)
+            try { rootFocusRequester.requestFocus() } catch (_: Exception) {}
+        }
+    }
 
     LaunchedEffect(gestureIndicatorTrigger) {
         if (gestureIndicatorText != null) {
@@ -1200,6 +1248,7 @@ fun IsikTvApp() {
 
     fun openDrawerWithFocus() {
         isChannelDrawerOpen = true
+        registerUserActivity()
         focusRequestTrigger++
     }
 
@@ -1231,7 +1280,6 @@ fun IsikTvApp() {
         }
     }
 
-    // Alt bardaki ve dokunmatik sağ-sol kaydırmadaki kanal değiştirme (her durumda garantili çalışır)
     fun switchToNextChannel() {
         val list = if (displayedChannels.isNotEmpty()) displayedChannels else currentSourceChannels
         if (list.isEmpty()) return
@@ -1558,6 +1606,38 @@ fun IsikTvApp() {
             }
     }
 
+    // 3. Uygulama arka plana atıldığında (Home tuşu / uygulama değiştirme) sesi ve yayını otomatik duraklat
+    DisposableEffect(lifecycleOwner, exoPlayer) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
+                    try {
+                        exoPlayer.playWhenReady = false
+                        exoPlayer.pause()
+                        isPlaying = false
+                    } catch (_: Exception) {
+                    }
+                }
+                Lifecycle.Event.ON_RESUME -> {
+                    try {
+                        if (playingChannel != null) {
+                            exoPlayer.prepare()
+                            exoPlayer.playWhenReady = true
+                            exoPlayer.play()
+                            isPlaying = true
+                        }
+                    } catch (_: Exception) {
+                    }
+                }
+                else -> {}
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
     DisposableEffect(exoPlayer, playingChannel?.id) {
         val listener = object : Player.Listener {
             override fun onPlayerError(error: PlaybackException) {
@@ -1670,8 +1750,6 @@ fun IsikTvApp() {
         }
     }
 
-    val isAnyModalOpen = activeDialog != null || pendingUnlockSource != null || editingChannel != null || showUpdatePopup
-
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -1682,6 +1760,11 @@ fun IsikTvApp() {
                 if (isAnyModalOpen) return@onPreviewKeyEvent false
                 if (event.nativeKeyEvent.action == KeyEvent.ACTION_DOWN) {
                     val code = event.nativeKeyEvent.keyCode
+
+                    // Kullanıcı kumandada herhangi bir tuşa bastığında 6 sn otomatik kapanma sayacını sıfırla
+                    if (isControlsVisible || isChannelDrawerOpen) {
+                        registerUserActivity()
+                    }
 
                     val digit = keyCodeToDigit(code)
                     if (digit != null && !isChannelDrawerOpen) {
@@ -1731,6 +1814,7 @@ fun IsikTvApp() {
                         KeyEvent.KEYCODE_DPAD_RIGHT -> {
                             if (!isChannelDrawerOpen && !isControlsVisible) {
                                 isControlsVisible = true
+                                registerUserActivity()
                                 scope.launch {
                                     delay(60)
                                     try { settingsButtonFocusRequester.requestFocus() } catch (_: Exception) {}
@@ -1738,7 +1822,7 @@ fun IsikTvApp() {
                                 true
                             } else false
                         }
-                        KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
+                        KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
                             if (typedChannelDigits.isNotEmpty()) {
                                 val num = typedChannelDigits.toIntOrNull()
                                 typedChannelDigits = ""
@@ -1748,12 +1832,14 @@ fun IsikTvApp() {
                                 true
                             } else if (!isChannelDrawerOpen && !isControlsVisible) {
                                 isControlsVisible = true
+                                registerUserActivity()
                                 scope.launch {
                                     delay(60)
                                     try { settingsButtonFocusRequester.requestFocus() } catch (_: Exception) {}
                                 }
                                 true
                             } else {
+                                // Kontroller veya kanal listesi zaten açıksa olayı odaktaki alt butona/kanala bırak
                                 false
                             }
                         }
@@ -1817,10 +1903,14 @@ fun IsikTvApp() {
             }
             .clickable {
                 isControlsVisible = !isControlsVisible
-                if (!isControlsVisible) isChannelDrawerOpen = false
+                if (isControlsVisible) {
+                    registerUserActivity()
+                } else {
+                    isChannelDrawerOpen = false
+                }
             }
     ) {
-        // Video Oynatıcı (Seçilen 16:9 / 4:3 / Sığdır / Doldur / Zoom formatıyla)
+        // Video Oynatıcı
         val playerContainerModifier = when (aspectMode) {
             VideoAspectMode.RATIO_16_9 -> Modifier
                 .align(Alignment.Center)
@@ -1933,7 +2023,7 @@ fun IsikTvApp() {
             }
         }
 
-        // Ses / Parlaklık / Ekran Formatı Geçici Göstergesi (1.5 sn sonra otomatik kaybolur)
+        // Ses / Parlaklık / Ekran Formatı Geçici Göstergesi
         if (gestureIndicatorText != null) {
             Box(
                 modifier = Modifier
@@ -1960,7 +2050,7 @@ fun IsikTvApp() {
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
-                        onClick = {}
+                        onClick = { registerUserActivity() }
                     )
                     .padding(horizontal = 8.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1976,6 +2066,7 @@ fun IsikTvApp() {
                         size = 34.dp,
                         iconSize = 18.dp,
                         onClick = {
+                            registerUserActivity()
                             if (isChannelDrawerOpen) closeDrawerAndRestoreFocus()
                             else openDrawerWithFocus()
                         }
@@ -2008,7 +2099,10 @@ fun IsikTvApp() {
                             tint = if (playingChannel.isFavorite) Color(0xFFFFD54F) else Color.White,
                             size = 32.dp,
                             iconSize = 17.dp,
-                            onClick = { toggleFavorite(playingChannel.id) }
+                            onClick = {
+                                registerUserActivity()
+                                toggleFavorite(playingChannel.id)
+                            }
                         )
                     }
                     TvFocusableIconButton(
@@ -2017,7 +2111,10 @@ fun IsikTvApp() {
                         tint = if (isTouchGesturesEnabled) Color(0xFF81C784) else Color(0xFFFF8A80),
                         size = 32.dp,
                         iconSize = 17.dp,
-                        onClick = { toggleTouchGestures(!isTouchGesturesEnabled) }
+                        onClick = {
+                            registerUserActivity()
+                            toggleTouchGestures(!isTouchGesturesEnabled)
+                        }
                     )
                     TvFocusableIconButton(
                         icon = if (recordingChannelName != null) Icons.Default.StopCircle else Icons.Default.Download,
@@ -2025,14 +2122,20 @@ fun IsikTvApp() {
                         tint = if (recordingChannelName != null) Color(0xFFFF5252) else Color(0xFF64B5F6),
                         size = 32.dp,
                         iconSize = 17.dp,
-                        onClick = { playingChannel?.let { toggleStreamDownload(it) } }
+                        onClick = {
+                            registerUserActivity()
+                            playingChannel?.let { toggleStreamDownload(it) }
+                        }
                     )
                     TvFocusableIconButton(
                         icon = Icons.Default.OpenInNew,
                         contentDescription = "Harici Oynatıcı",
                         size = 32.dp,
                         iconSize = 17.dp,
-                        onClick = { playingChannel?.let { openInExternalPlayer(it) } }
+                        onClick = {
+                            registerUserActivity()
+                            playingChannel?.let { openInExternalPlayer(it) }
+                        }
                     )
                     TvFocusableIconButton(
                         icon = Icons.Default.ScreenRotation,
@@ -2040,6 +2143,7 @@ fun IsikTvApp() {
                         size = 32.dp,
                         iconSize = 17.dp,
                         onClick = {
+                            registerUserActivity()
                             val nextMode = when (orientationMode) {
                                 "auto" -> "landscape"
                                 "landscape" -> "portrait"
@@ -2073,7 +2177,7 @@ fun IsikTvApp() {
                 }
             }
 
-            // Alt Oynatma Kontrolleri (Garantili Önceki / Sonraki Kanal Tuşları + Ekran Formatı)
+            // Alt Oynatma Kontrolleri
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -2082,7 +2186,7 @@ fun IsikTvApp() {
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
-                        onClick = {}
+                        onClick = { registerUserActivity() }
                     )
                     .padding(horizontal = 12.dp, vertical = 10.dp)
             ) {
@@ -2094,12 +2198,18 @@ fun IsikTvApp() {
                     TvFocusableIconButton(
                         icon = Icons.Default.SkipPrevious,
                         contentDescription = "Önceki Kanal",
-                        onClick = { switchToPreviousChannel() }
+                        onClick = {
+                            registerUserActivity()
+                            switchToPreviousChannel()
+                        }
                     )
                     TvFocusableIconButton(
                         icon = Icons.Default.VolumeDown,
                         contentDescription = "Ses Azalt",
-                        onClick = { stepVolume(-1) }
+                        onClick = {
+                            registerUserActivity()
+                            stepVolume(-1)
+                        }
                     )
                     TvFocusableIconButton(
                         icon = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
@@ -2108,6 +2218,7 @@ fun IsikTvApp() {
                         size = 44.dp,
                         iconSize = 24.dp,
                         onClick = {
+                            registerUserActivity()
                             if (exoPlayer.isPlaying) {
                                 exoPlayer.pause()
                                 isPlaying = false
@@ -2120,12 +2231,16 @@ fun IsikTvApp() {
                     TvFocusableIconButton(
                         icon = Icons.Default.VolumeUp,
                         contentDescription = "Ses Artır",
-                        onClick = { stepVolume(1) }
+                        onClick = {
+                            registerUserActivity()
+                            stepVolume(1)
+                        }
                     )
                     TvFocusableIconButton(
                         icon = Icons.Default.BrightnessMedium,
                         contentDescription = "Parlaklık",
                         onClick = {
+                            registerUserActivity()
                             val nextB = if (brightness >= 0.9f) 0.25f else brightness + 0.25f
                             changeBrightness(nextB - brightness)
                         }
@@ -2134,12 +2249,18 @@ fun IsikTvApp() {
                         icon = Icons.Default.AspectRatio,
                         contentDescription = "Ekran Formatı (16:9 / 4:3)",
                         tint = if (aspectMode != VideoAspectMode.FIT) Color(0xFFFFD54F) else Color.White,
-                        onClick = { cycleVideoAspectMode() }
+                        onClick = {
+                            registerUserActivity()
+                            cycleVideoAspectMode()
+                        }
                     )
                     TvFocusableIconButton(
                         icon = Icons.Default.SkipNext,
                         contentDescription = "Sonraki Kanal",
-                        onClick = { switchToNextChannel() }
+                        onClick = {
+                            registerUserActivity()
+                            switchToNextChannel()
+                        }
                     )
                 }
             }
@@ -2210,8 +2331,6 @@ fun IsikTvApp() {
                         val isSelectedSrc = src.id == activeSource.id
                         Box(
                             modifier = Modifier
-                                .onFocusChanged { srcFocused = it.isFocused }
-                                .focusable()
                                 .background(
                                     color = when {
                                         srcFocused -> Color(0xFFE50914)
@@ -2225,16 +2344,20 @@ fun IsikTvApp() {
                                     color = Color.White,
                                     shape = RoundedCornerShape(6.dp)
                                 )
-                                .clickable {
-                                    if (isLocked) {
-                                        pinEntryInput = ""
-                                        pendingUnlockSource = src
-                                    } else {
-                                        activeSourceId = src.id
-                                        showOnlyFavorites = false
-                                        channelSearchQuery = ""
+                                .tvAndTouchClickable(
+                                    onFocusChange = { srcFocused = it },
+                                    onActivate = {
+                                        registerUserActivity()
+                                        if (isLocked) {
+                                            pinEntryInput = ""
+                                            pendingUnlockSource = src
+                                        } else {
+                                            activeSourceId = src.id
+                                            showOnlyFavorites = false
+                                            channelSearchQuery = ""
+                                        }
                                     }
-                                }
+                                )
                                 .padding(horizontal = 10.dp, vertical = 6.dp)
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -2267,13 +2390,17 @@ fun IsikTvApp() {
                     FilterChipButton(
                         label = "Tümü (${currentSourceChannels.size})",
                         selected = !showOnlyFavorites,
-                        onClick = { showOnlyFavorites = false },
+                        onClick = {
+                            registerUserActivity()
+                            showOnlyFavorites = false
+                        },
                         modifier = Modifier.weight(1f)
                     )
                     FilterChipButton(
                         label = "Favoriler ($favCount)",
                         selected = showOnlyFavorites,
                         onClick = {
+                            registerUserActivity()
                             if (favCount == 0) {
                                 Toast.makeText(context, "Önce kanal yanındaki yıldıza basıp favori ekleyin", Toast.LENGTH_SHORT).show()
                             } else {
@@ -2287,7 +2414,10 @@ fun IsikTvApp() {
                 if (!isActiveSourceLocked) {
                     OutlinedTextField(
                         value = channelSearchQuery,
-                        onValueChange = { channelSearchQuery = it },
+                        onValueChange = {
+                            channelSearchQuery = it
+                            registerUserActivity()
+                        },
                         singleLine = true,
                         placeholder = {
                             Text(
@@ -2391,8 +2521,6 @@ fun IsikTvApp() {
                             Box(
                                 modifier = itemFocusMod
                                     .fillMaxWidth()
-                                    .onFocusChanged { isFocused = it.isFocused }
-                                    .focusable()
                                     .background(
                                         color = when {
                                             isFocused -> Color(0xFFE50914)
@@ -2406,15 +2534,19 @@ fun IsikTvApp() {
                                         color = Color.White,
                                         shape = RoundedCornerShape(8.dp)
                                     )
-                                    .clickable {
-                                        if (activeChannelId == channel.id) {
-                                            closeDrawerAndRestoreFocus()
-                                            isControlsVisible = false
-                                        } else {
-                                            activeChannelId = channel.id
-                                            channelOsdBannerText = "${index + 1}. ${channel.name}"
+                                    .tvAndTouchClickable(
+                                        onFocusChange = { isFocused = it },
+                                        onActivate = {
+                                            registerUserActivity()
+                                            if (activeChannelId == channel.id) {
+                                                closeDrawerAndRestoreFocus()
+                                                isControlsVisible = false
+                                            } else {
+                                                activeChannelId = channel.id
+                                                channelOsdBannerText = "${index + 1}. ${channel.name}"
+                                            }
                                         }
-                                    }
+                                    )
                                     .padding(start = 10.dp, end = 6.dp, top = 6.dp, bottom = 6.dp)
                             ) {
                                 Row(
@@ -2443,7 +2575,10 @@ fun IsikTvApp() {
                                         tint = if (channel.isFavorite) Color(0xFFFFD54F) else Color.Gray,
                                         size = 32.dp,
                                         iconSize = 18.dp,
-                                        onClick = { toggleFavorite(channel.id) }
+                                        onClick = {
+                                            registerUserActivity()
+                                            toggleFavorite(channel.id)
+                                        }
                                     )
                                 }
                             }
@@ -2967,7 +3102,7 @@ fun IsikTvApp() {
             )
         }
 
-        // AYARLAR SAYFASI (Kayıt Ayarları + Kayıt Konumu + Ekran Formatı + Dokunmatik Kilidi + Güncelleme)
+        // AYARLAR SAYFASI
         if (activeDialog == "settings") {
             AlertDialog(
                 onDismissRequest = { activeDialog = null },
@@ -2980,7 +3115,6 @@ fun IsikTvApp() {
                             .height(400.dp)
                             .verticalScroll(rememberScrollState())
                     ) {
-                        // 1. KAYIT AYARLARI (Format & Kayıt Konumu)
                         Text("Yayın Kayıt Ayarları:", color = Color(0xFFFFD54F), fontSize = 13.sp, fontWeight = FontWeight.Bold)
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             RecordingFormat.entries.forEachIndexed { idx, fmt ->
@@ -2990,8 +3124,6 @@ fun IsikTvApp() {
                                 Row(
                                     modifier = itemMod
                                         .fillMaxWidth()
-                                        .onFocusChanged { fmtFocused = it.isFocused }
-                                        .focusable()
                                         .background(
                                             color = when {
                                                 fmtFocused -> Color(0xFFE50914)
@@ -3005,7 +3137,10 @@ fun IsikTvApp() {
                                             color = if (fmtFocused) Color.White else Color(0xFFE50914),
                                             shape = RoundedCornerShape(8.dp)
                                         )
-                                        .clickable { setRecordingFormat(fmt) }
+                                        .tvAndTouchClickable(
+                                            onFocusChange = { fmtFocused = it },
+                                            onActivate = { setRecordingFormat(fmt) }
+                                        )
                                         .padding(horizontal = 10.dp, vertical = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween
@@ -3026,8 +3161,6 @@ fun IsikTvApp() {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .onFocusChanged { locFocused = it.isFocused }
-                                        .focusable()
                                         .background(
                                             color = when {
                                                 locFocused -> Color(0xFFE50914)
@@ -3041,7 +3174,10 @@ fun IsikTvApp() {
                                             color = if (locFocused) Color.White else Color(0xFFE50914),
                                             shape = RoundedCornerShape(8.dp)
                                         )
-                                        .clickable { setRecordingLocationPreset(preset) }
+                                        .tvAndTouchClickable(
+                                            onFocusChange = { locFocused = it },
+                                            onActivate = { setRecordingLocationPreset(preset) }
+                                        )
                                         .padding(horizontal = 10.dp, vertical = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween
@@ -3067,7 +3203,6 @@ fun IsikTvApp() {
 
                         HorizontalDivider(color = Color.DarkGray)
 
-                        // 2. Ekran En-Boy Oranı / Format Seçimi
                         Text("Ekran Formatı (En-Boy Oranı):", color = Color(0xFFFFD54F), fontSize = 13.sp, fontWeight = FontWeight.Bold)
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             VideoAspectMode.entries.forEach { mode ->
@@ -3076,8 +3211,6 @@ fun IsikTvApp() {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .onFocusChanged { modeFocused = it.isFocused }
-                                        .focusable()
                                         .background(
                                             color = when {
                                                 modeFocused -> Color(0xFFE50914)
@@ -3091,7 +3224,10 @@ fun IsikTvApp() {
                                             color = if (modeFocused) Color.White else Color(0xFFE50914),
                                             shape = RoundedCornerShape(8.dp)
                                         )
-                                        .clickable { setVideoAspectMode(mode, showToast = true) }
+                                        .tvAndTouchClickable(
+                                            onFocusChange = { modeFocused = it },
+                                            onActivate = { setVideoAspectMode(mode, showToast = true) }
+                                        )
                                         .padding(horizontal = 10.dp, vertical = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween
@@ -3106,13 +3242,21 @@ fun IsikTvApp() {
 
                         HorizontalDivider(color = Color.DarkGray)
 
-                        // 3. Mobil Dokunmatik Kaydırma Kontrolleri Toggle
                         Text("Dokunmatik Kaydırma Kontrolleri:", color = Color(0xFFFFD54F), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        var touchRowFocused by remember { mutableStateOf(false) }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .background(Color(0xFF242424), RoundedCornerShape(8.dp))
-                                .clickable { toggleTouchGestures(!isTouchGesturesEnabled) }
+                                .background(if (touchRowFocused) Color(0xFFE50914) else Color(0xFF242424), RoundedCornerShape(8.dp))
+                                .border(
+                                    width = if (touchRowFocused) 2.dp else 0.dp,
+                                    color = Color.White,
+                                    shape = RoundedCornerShape(8.dp)
+                                )
+                                .tvAndTouchClickable(
+                                    onFocusChange = { touchRowFocused = it },
+                                    onActivate = { toggleTouchGestures(!isTouchGesturesEnabled) }
+                                )
                                 .padding(horizontal = 12.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
@@ -3137,7 +3281,6 @@ fun IsikTvApp() {
 
                         HorizontalDivider(color = Color.DarkGray)
 
-                        // 4. Açılışta Varsayılan Liste
                         Text("Açılışta Varsayılan Liste:", color = Color(0xFFFFD54F), fontSize = 13.sp, fontWeight = FontWeight.Bold)
                         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             sources.forEach { src ->
@@ -3146,8 +3289,6 @@ fun IsikTvApp() {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .onFocusChanged { itemFocused = it.isFocused }
-                                        .focusable()
                                         .background(
                                             color = when {
                                                 itemFocused -> Color(0xFFE50914)
@@ -3161,10 +3302,13 @@ fun IsikTvApp() {
                                             color = if (itemFocused) Color.White else Color(0xFFE50914),
                                             shape = RoundedCornerShape(8.dp)
                                         )
-                                        .clickable {
-                                            setStartupSource(src.id)
-                                            Toast.makeText(context, "Açılış listesi: ${src.title}", Toast.LENGTH_SHORT).show()
-                                        }
+                                        .tvAndTouchClickable(
+                                            onFocusChange = { itemFocused = it },
+                                            onActivate = {
+                                                setStartupSource(src.id)
+                                                Toast.makeText(context, "Açılış listesi: ${src.title}", Toast.LENGTH_SHORT).show()
+                                            }
+                                        )
                                         .padding(horizontal = 10.dp, vertical = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween
@@ -3179,7 +3323,6 @@ fun IsikTvApp() {
 
                         HorizontalDivider(color = Color.DarkGray)
 
-                        // 5. Ekran Yönü
                         Text("Ekran Yönü:", color = Color.LightGray, fontSize = 13.sp)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -3198,7 +3341,6 @@ fun IsikTvApp() {
 
                         HorizontalDivider(color = Color.DarkGray)
 
-                        // 6. Uygulama Güncelleme
                         Text("Uygulama Güncelleme (GitHub):", color = Color.LightGray, fontSize = 13.sp)
                         Text(updateStatus, color = Color.White, fontSize = 12.sp)
 
@@ -3289,12 +3431,12 @@ fun IsikTvApp() {
             )
         }
 
-        // TÜM SÜRÜM GEÇMİŞİ (v1.0 -> v2.1)
+        // TÜM SÜRÜM GEÇMİŞİ (v1.0 -> v2.2)
         if (activeDialog == "changelog") {
             AlertDialog(
                 onDismissRequest = { activeDialog = null },
                 containerColor = Color(0xFF181818),
-                title = { Text("Değişiklik Geçmişi (v1.0 - v2.1)", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp) },
+                title = { Text("Değişiklik Geçmişi (v1.0 - v2.2)", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp) },
                 text = {
                     Column(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -3303,12 +3445,15 @@ fun IsikTvApp() {
                             .verticalScroll(rememberScrollState())
                     ) {
                         ChangelogEntry(
-                            version = "v2.1 (Güncel)",
+                            version = "v2.2 (Güncel)",
                             isCurrent = true,
-                            notes = "• Canlı yayın kaydında geçmiş 6 dakikalık DVR tamponunu atlayıp tam o an izlenen canlı kareden kayıt alma düzeltildi\n" +
-                                    "• Kayıt dosyaları varsayılan olarak her cihazda açılan evrensel .mp4 formatında dönüştürülür; Ayarlar > Kayıt Ayarları bölümünden format ve kayıt konumu seçilebilir\n" +
-                                    "• Alt bardaki Önceki/Sonraki kanal tuşlarının dokunma tepkisi düzeltildi\n" +
-                                    "• Mobil cihazlarda video üzerinde parmağı sağa/sola kaydırarak kanal değiştirme eklendi"
+                            notes = "• TV Box kumandasının OK (DPAD_CENTER / ENTER) tuşuyla menü seçeneklerinin ve kanal listesinin seçilmeme sorunu çözüldü\n" +
+                                    "• Açılan kontrol çubuğu ve kanal listesi 6 saniye işlem görmezse otomatik kapanıp tam ekran yayına döner\n" +
+                                    "• Uygulama arka plana atıldığında (Home tuşu) ses ve yayın otomatik durdurulur"
+                        )
+                        ChangelogEntry(
+                            version = "v2.1",
+                            notes = "• Tam anlık canlı noktadan kayıt, evrensel .mp4 dönüştürücü, Ayarlar > Kayıt Yeri/Formatı ve sağa/sola kaydırarak kanal değiştirme"
                         )
                         ChangelogEntry(
                             version = "v2.0",
@@ -3401,8 +3546,6 @@ fun OrientationChoiceChip(
     var focused by remember { mutableStateOf(false) }
     Box(
         modifier = modifier
-            .onFocusChanged { focused = it.isFocused }
-            .focusable()
             .background(
                 color = when {
                     focused -> Color(0xFFE50914)
@@ -3416,7 +3559,10 @@ fun OrientationChoiceChip(
                 color = Color.White,
                 shape = RoundedCornerShape(8.dp)
             )
-            .clickable { onClick() }
+            .tvAndTouchClickable(
+                onFocusChange = { focused = it },
+                onActivate = onClick
+            )
             .padding(vertical = 10.dp, horizontal = 4.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -3441,8 +3587,6 @@ fun FilterChipButton(
     var focused by remember { mutableStateOf(false) }
     Box(
         modifier = modifier
-            .onFocusChanged { focused = it.isFocused }
-            .focusable()
             .background(
                 color = when {
                     focused -> Color(0xFFE50914)
@@ -3456,7 +3600,10 @@ fun FilterChipButton(
                 color = Color.White,
                 shape = RoundedCornerShape(6.dp)
             )
-            .clickable { onClick() }
+            .tvAndTouchClickable(
+                onFocusChange = { focused = it },
+                onActivate = onClick
+            )
             .padding(vertical = 6.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -3482,8 +3629,6 @@ fun MenuRowButton(
     Box(
         modifier = baseMod
             .fillMaxWidth()
-            .onFocusChanged { focused = it.isFocused }
-            .focusable()
             .background(
                 color = when {
                     focused -> Color(0xFFE50914)
@@ -3497,7 +3642,10 @@ fun MenuRowButton(
                 color = Color.White,
                 shape = RoundedCornerShape(8.dp)
             )
-            .clickable { onClick() }
+            .tvAndTouchClickable(
+                onFocusChange = { focused = it },
+                onActivate = onClick
+            )
             .padding(horizontal = 14.dp, vertical = 12.dp)
     ) {
         Text(
